@@ -1,0 +1,48 @@
+# VoxelCore 测试验证记录
+
+生成时间：2026-12-12 21:50:39 CST
+环境：Swift 6.0.3 / Linux 6.6.69-cube.guest.3.3.1.2-gb0027f4cd117
+
+## 命令
+```bash
+cd VoxelCore && swift test -c release --parallel
+```
+
+## 结果：18/18 通过，退出码 0
+
+```
+[0/1] Planning build
+Building for production...
+[0/3] Write swift-version-6A52383ED409C6A7.txt
+Build complete! (0.39s)
+[1/18] Testing VoxelCoreTests.StructureTests/testBlastFoundation
+[2/18] Testing VoxelCoreTests.StructureTests/testChainExplosion
+[3/18] Testing VoxelCoreTests.StructureTests/testBlastColumns
+[4/18] Testing VoxelCoreTests.StructureTests/testCantileverLimit
+[5/18] Testing VoxelCoreTests.StructureTests/testCompoundBoxesMatchVoxels
+[6/18] Testing VoxelCoreTests.StructureTests/testDiagonalCut
+[7/18] Testing VoxelCoreTests.StructureTests/testDeterminism
+[8/18] Testing VoxelCoreTests.StructureTests/testDebrisStacking
+[9/18] Testing VoxelCoreTests.StructureTests/testNoGhostCollidersAfterDestruction
+[10/18] Testing VoxelCoreTests.StructureTests/testMassIsConserved
+[11/18] Testing VoxelCoreTests.StructureTests/testIntactBuildingStands
+[12/18] Testing VoxelCoreTests.StructureTests/testNaiveImplementationIsCaught
+[13/18] Testing VoxelCoreTests.StructureTests/testTrueCenterOfMass
+[14/18] Testing VoxelCoreTests.StructureTests/testThinLinkBreaks
+[15/18] Testing VoxelCoreTests.StructureTests/testSingleLeg
+[16/18] Testing VoxelCoreTests.StructureTests/testOmenCannotBeCancelledOrStuck
+[17/18] Testing VoxelCoreTests.StructureTests/testWorldBoundsAreNotSupport
+[18/18] Testing VoxelCoreTests.StructureTests/testWatchdogCatchesFloatingVoxels
+◇ Test run started.
+↳ Testing Library Version: 6.0.3 (18c42c19cac3faf)
+✔ Test run with 0 tests passed after 0.001 seconds.
+```
+
+## 为什么必须加 --parallel
+
+串行模式（不带 --parallel）在本机会挂死：跑完一个耗时用例后，下一个用例卡在 `XCTWaiter.wait`，
+主线程空等、进程内没有 worker 线程，CPU 占用接近 0。
+该现象与本项目代码无关 —— 一个完全无关的最小 XCTest 包（一个 15 秒空转用例 + 两个断言）同样复现。
+
+验证过的绕行方案：`--parallel`（每个用例独立进程）。已确认它能正确报告失败并传递退出码：
+故意让一个用例失败 → 退出码 1；全部通过 → 退出码 0。
