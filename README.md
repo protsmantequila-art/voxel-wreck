@@ -1,79 +1,51 @@
-# 体素爆破（VoxelWreck）
+# VoxelWreck
 
-原创体素破坏沙盒，运行于 iPad Pro（M 系列）。Swift + Metal，物理核心是独立 Swift 包 `VoxelCore`，不依赖 Metal，可在 Linux / CI 无头运行。
+原创体素破坏沙盒游戏，目标平台 iPad Pro M5 / iPadOS 27。**当前处于阶段 0：流水线验证**——只包含一个最小 Metal 应用（旋转体素方块 + 帧率显示），用来打通 CI 与侧载安装链路，按流程「验证前不写游戏」。
 
-> 当前进度：**阶段 0（P0 坍塌悬空修复）**。阶段 1～5 尚未开始。
+名称、美术、关卡、音效均为原创；不使用任何受版权保护的素材，音效后续全部程序合成。
 
-## 目录
+## 技术方案
 
-| 路径 | 说明 |
-| --- | --- |
-| `VoxelCore/` | 物理核心：体素结构、连通性、承重、分块、刚体、看门狗、测试 |
-| `App/` | iOS 工程（XcodeGen 描述 + Metal 射线步进渲染壳 + 调试面板） |
-| `.github/workflows/ios-ipa.yml` | macOS runner 构建未签名 IPA，测试不过不打包 |
+| 模块 | 内容 | 现状 |
+| --- | --- | --- |
+| `VoxelCore` | 纯 Swift 包，不依赖 Metal：分块体素存储、6 邻接连通性、承重、结构分块，可在 Linux/CI 无头测试 | 阶段 0 只有分块存储骨架 + 3 个测试，用于验证测试门禁 |
+| `Renderer` | Metal 分块体素网格（贪心合并）光栅化，阴影贴图、SSAO、Bloom、ACES、MetalFX | 阶段 0 只有最小光栅化管线 + ACES |
+| `Game` | 工具、人物、灾难，共用破坏与承重系统 | 未实现 |
+| `App` | SwiftUI 界面与输入 | 阶段 0 只有帧率 HUD |
 
-## P0：坍塌卡在半空
+物理层按需求**优先 Jolt Physics**（薄 C / Objective-C++ 封装），不手写求解器。详见下方「Jolt Physics 集成风险」。
 
-### 复现方式
+打包：XcodeGen `project.yml` → GitHub Actions macos-15（测试门禁 → `CODE_SIGNING_ALLOWED=NO` 归档 → `Payload` 压成未签名 IPA → 发布 Release）。
+
+## 阶段 0 验证清单
+
+- [x] `VoxelCore` 可在 Linux / macOS 无头跑测试（`swift test -c release --parallel`）
+- [x] Metal 着色器在 macOS runner 上编译进 `default.metallib`
+- [x] `xcodebuild archive` 未签名归档成功
+- [x] IPA 包含 `Payload/VoxelWreck.app/VoxelWreck`（arm64）与 `default.metallib`
+- [x] GitHub Release 自动发布
+- [ ] **真机侧载安装并看到旋转体素方块与帧率**（需要你的反馈）
+
+## 本地复现
 
 ```bash
-cd VoxelCore
-swift build -c release
-./.build/release/voxel-report                 # 8 层楼 6 个场景，朴素实现 vs 修复后，各模拟 30 秒
-./.build/release/voxel-report --ablate-nowatchdog   # 逐项消融：每次只关掉一项
-swift test -c release --parallel            # 自动化测试（必须加 --parallel，见下方说明）
+cd VoxelCore && swift test -c release --parallel     # 无头测试，Linux 可跑
 ```
 
-> **为什么必须加 `--parallel`**：Swift 6.0.3 的 Linux corelibs-xctest 在串行模式下，跑完一个耗时用例后，
-> 下一个用例会挂死在 `XCTWaiter.wait`（主线程空等，进程内无 worker 线程）。这与本项目代码无关 ——
-> 一个完全无关的最小 XCTest 包（仅一个 15 秒空转用例 + 两个断言）同样复现。
-> `--parallel` 让每个用例在独立进程中运行，已验证可靠，且退出码正确传递（失败=1 / 通过=0）。
+> 串行模式（不带 `--parallel`）在 Linux 的 Swift 6.0.3 corelibs-xctest 上会挂死：跑完一个耗时用例后，下一个用例卡在 `XCTWaiter.wait`，与本项目代码无关（一个完全无关的最小 XCTest 包同样复现）。`--parallel` 每个用例独立进程，退出码正确传递。
 
-### 实测结果（30 秒模拟 + 收尾）
+macOS 上生成工程并构建：
 
-| 场景 | 朴素实现：悬空体素 / 卡住的预兆区域 | 修复后：悬空体素 / 悬空刚体 / 预兆区域 |
-| --- | --- | --- |
-| 炸底层承重柱 | 5074 / 132 | 0 / 0 / 0 |
-| 削成单点支撑 | 6293 / 115 | 0 / 0 / 0 |
-| 斜切 | 6728 / 106 | 0 / 0 / 0 |
-| 炸地基 | 5300 / 106 | 0 / 0 / 0 |
-| 连锁爆炸 | 4508 / 125 | 0 / 0 / 0 |
-| 碎块堆叠 | 11963 / 99 | 0 / 0 / 0 |
-
-### 逐项消融（关闭看门狗，各模拟 15 秒）
-
-悬空体素 / 悬空刚体 / 15 秒时仍在预兆态的区域数。基准行是"全部修复 + 看门狗关闭"。
-
-| 关闭项 | 炸底层承重柱 | 削成单点支撑 | 斜切 |
-| --- | --- | --- | --- |
-| 基准（全部修复） | 0 / 1 / 31 | 0 / 0 / 19 | 0 / 1 / 5 |
-| **新分出的碎块不重新检查** | **1937** / 0 / 46 | **3816** / 1 / 50 | **1125** / 1 / 60 |
-| **不设悬挑上限** | 0 / 0 / 149 | **247** / 8 / 120 | **74** / 0 / 242 |
-| **预兆没有超时** | 0 / 0 / **145** | 0 / 0 / 2 | 0 / 0 / **47** |
-| **只清直接邻居，不追踪后代** | 0 / 0 / 0 | 0 / 2 / **238** | 0 / 0 / 0 |
-| **世界边界也算支撑** | 0 / 0 / 0 | 0 / 2 / **179** | 0 / 0 / 0 |
-| **碎块搭拱架桥算稳定** | 0 / 2 / **266** | 0 / 2 / 19 | 0 / 2 / 13 |
-| **单体素宽细连接不视为断裂** | 0 / 5 / 21 | 0 / 0 / **108** | 0 / 0 / 7 |
-| **一接触就休眠** | 0 / **23** / 7 | 0 / 5 / 89 | 0 / 7 / 11 |
-| 改动区域受每帧预算限制（饿死） | 0 / 0 / 3 | 0 / 1 / 78 | 0 / 0 / 2 |
-| 连通性用 26 邻接（含斜角） | 0 / 0 / 0 | 0 / 0 / 12 | 0 / 0 / 0 |
-| 已被毁的体素仍算支撑 | 0 / 1 / 31 | 0 / 0 / 19 | 0 / 1 / 5 |
-| 预兆可被后续破坏取消 | 0 / 1 / 31 | 0 / 0 / 19 | 0 / 1 / 5 |
-
-### 结论
-
-1. **头号真凶：新分出的碎块不重新检查。** 只有它能稳定造出上千个悬空体素（1937 / 3816 / 1125）。
-2. **第二真凶：不设悬挑上限。** 单侧悬挑的楼板不被判断，247 / 74 个体素悬空。
-3. **卡在预兆态的三项**（预兆无超时、只清直接邻居、世界边界当支撑）：不产生悬空体素，但让 145～238 个预兆区域永久卡住 —— 也就是"塌到一半停住"。
-4. **刚体侧的真凶**：一接触就休眠（23 个悬空刚体）、搭拱架桥算稳定（266 个区域卡住）。
-5. **细连接不判断裂**让单体素宽的柱子撑住整栋楼。
-6. **26 邻接、已毁体素仍算支撑、预兆可取消**在这三个场景里与基准无差别：它们需要特定触发条件（贴着世界边界、连续破坏打断预兆）才暴露，不是本症状的主因。
-7. 看门狗开着会掩盖 2～5 项的缺陷，所以排查必须先关看门狗。
-
-### 另外两个实测出来的根因（不在原清单里）
-
-- **接触穿透深度被高估**：修正速度恰好抵消重力，碎块以 0.7 m/s 匀速悬停。已改为"采样点到最近出口面的距离"并给位置修正速度封顶 0.3 m/s。
-- **碰撞检测只有单向**（静态体素侵入刚体），缺少"刚体压在静态结构上"的正向检测，碎块会穿进楼板再被乱推。已补正向检测。
+```bash
+brew install xcodegen
+cd App && xcodegen generate
+xcodebuild archive -project VoxelWreck.xcodeproj -scheme VoxelWreck \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -archivePath build/VoxelWreck.xcarchive CODE_SIGNING_ALLOWED=NO
+mkdir -p build/Payload
+cp -R build/VoxelWreck.xcarchive/Products/Applications/VoxelWreck.app build/Payload/
+(cd build && zip -qry VoxelWreck-unsigned.ipa Payload)
+```
 
 ## 安装未签名 IPA
 
@@ -81,39 +53,52 @@ swift test -c release --parallel            # 自动化测试（必须加 --para
 
 IPA 是**未签名**的，iPadOS 不允许直接安装，必须先侧载或自签名。以下任选一种：
 
-### 方式一：AltStore（推荐，Mac 或 Windows 均可）
+### 方式一：AltStore（推荐）
 
 1. 在电脑上安装 AltServer：<https://altstore.io>
-2. 用数据线把 iPad Pro 连接到电脑，并在 iPad 上「信任此电脑」。
+2. 用数据线把 iPad 连接到电脑，在 iPad 上点「信任此电脑」。
 3. AltServer 菜单 → Install AltStore → 选你的 iPad，输入**你自己的 Apple ID**（只在本机用于签名，不会上传到本项目）。
-4. AltStore 装到 iPad 后，把下载的 `VoxelWreck-unsigned.ipa` 传到 iPad（隔空投送 / 文件 App / 网盘均可）。
+4. 把下载的 `VoxelWreck-unsigned.ipa` 传到 iPad（隔空投送 / 文件 App / 网盘均可）。
 5. AltStore → My Apps → 左上角「+」→ 选择该 IPA → 等待签名完成并安装。
 6. 首次启动：iPad「设置 → 通用 → VPN 与设备管理」→ 找到你的开发者证书 → 信任。
 
-### 方式二：Sideloadly
+### 方式二：SideStore（可脱离电脑续签）
 
-1. 下载 <https://sideloadly.io>，连接 iPad。
+1. 按 <https://sidestore.io> 的说明安装 SideStore（需先准备一个用于续签的本地服务/配对文件）。
+2. 在 SideStore 里导入 IPA 并签名安装。
+3. 同样到「设置 → 通用 → VPN 与设备管理」信任证书。
+
+### 方式三：Sideloadly
+
+1. 下载 <https://sideloadly.io>，用数据线连接 iPad。
 2. 拖入 IPA，填入自己的 Apple ID，点 Start。
-3. 安装后同样到「设置 → 通用 → VPN 与设备管理」信任证书。
-
-### 方式三：自签名（有付费开发者账号时）
-
-用 Xcode 或 `codesign` + `xcrun notarytool` 自行签名后通过 Apple Configurator 安装。
+3. 安装后到「设置 → 通用 → VPN 与设备管理」信任证书。
 
 ### 注意事项
 
-- 免费 Apple ID 签名的应用 **7 天后会过期**，需要用 AltStore 重新签名（AltStore 在同一 Wi-Fi 下可自动续签）。这是 Apple 的限制，与本项目无关。
-- 免费 Apple ID 同时最多签 3 个应用；装满时需先删掉一个。
-- 需要 iPadOS 17 及以上；Metal 着色器按 iPad Pro M5 验证。
-- 侧载工具本身需要你在自己电脑上操作，**本项目不收集也不需要你的 Apple ID 或密码**。
+- 免费 Apple ID 签名的应用 **7 天后会过期**，需要用 AltStore / SideStore 重新签名（同一 Wi-Fi 下可自动续签）。这是 Apple 的限制，与本项目无关。
+- 免费 Apple ID 同时最多签 3 个应用，装满时需先删掉一个。
+- 侧载工具需要你在自己电脑上操作，**本项目不收集也不需要你的 Apple ID 或密码**。
 
-## 已知问题与未完成
+## Jolt Physics 集成风险（先说清楚）
 
-- 碎块并回场景时若目标格已被占用，会在邻近堆叠；找不到空位的体素计入"压实丢弃"，占比偏高（约 20%～60%），废墟会比真实情况少。阶段 4 做粒子与碎屑表现时处理。
-- 刚体求解器是自写的顺序冲量实现，堆叠稳定性一般，靠"传递支撑 + 看门狗 + 寿命兜底"保证收敛。**是否换成 Jolt Physics 尚未评估**（P0 不需要它就能根治悬停，评估留到阶段 2）。
-- 渲染每帧整块重传体素纹理（约 8 MB），阶段 4 做增量上传与 MetalFX。
-- 软阴影 / AO / 反射 / Bloom / 粒子 / 音效 / 人物 / 灾难 / 关卡 / 评星均未实现（阶段 1～5）。
-- **iOS 工程已在 macOS runner 上编译通过**（Swift + Metal 着色器 + 归档 + 打包 IPA 全流程成功），但**尚未在真实 iPad Pro M5 上运行过**。
-  画面效果、帧率、触控手感、崩溃情况都还没有实测数据，需要真机反馈。
-- 物理核心的测试在 Linux 上运行（`swift test -c release --parallel`）。macOS runner 上同样通过。
-  串行模式（不带 `--parallel`）在 Linux 的 Swift 6.0.3 corelibs-xctest 上会挂死，这是工具链问题，与本项目代码无关。
+需求指定刚体物理优先用 Jolt Physics，不手写求解器。已知困难：
+
+- 沙箱是 **Linux，没有 Xcode / Apple SDK**，无法编译或验证 Objective-C++、iOS 静态库、Swift 与 C++ 的桥接，只能靠 macOS runner 反复迭代，每次约 3～5 分钟。
+- Jolt 需要以源码或静态库形式进入 XcodeGen 工程；CMake 的 iOS 交叉编译、架构切片（arm64 / arm64e）、bitcode 与 C++ 异常/RTTI 开关都可能在 CI 上首次失败。
+- Swift 不能直接调用 C++ 类（Swift 的 C++ interop 仍需 clang 模块与额外配置），因此要写一层 C 接口 + Objective-C++ 实现来桥接。
+- 阶段 0 与阶段 1 不涉及刚体物理，**我会在进入阶段 2 之前先做一次可集成性验证**（拉源码、CI 编译、跑一个最小刚体下落测试），并把结果如实报告。若确实不通，会第一时间告知并给出备选方案，不会用占位内容冒充。
+
+## 已知限制与未完成
+
+- 阶段 0 **不是游戏**：没有第一人称、没有破坏、没有工具、没有人物、没有灾难、没有音效。按流程「验证前不写游戏」。
+- IPA 已在 macOS runner 上完整构建通过，但**尚未在真实 iPad Pro M5 上运行过**；画面、帧率、触控手感、是否崩溃都没有实测数据。
+- 网格生成目前只是朴素「外表面剔除」，不是贪心合并；阴影贴图 / SSAO / Bloom / MetalFX / 硬件光追均未实现。
+- 音效尚未开始，后续全部程序合成，不使用任何受版权保护的素材。
+- 上一轮自写求解器的 P0 成果保留在 `legacy/p0-solver` 分支，本轮按其架构要求从零重做。
+
+## 流程
+
+每阶段交付可运行的 IPA，等真机反馈后再继续：
+
+0. 流水线验证（当前）→ 1. 体素场景与第一人称 → 2. 破坏/爆炸/承重坍塌（含全部自动化测试与调试视图）→ 3. 平民、步兵 → 4. 坦克、直升机、军队关卡 → 5. 灾难第一批 → 6. 画质与音效打磨、评星 → 7. 灾难第二批、海啸、彩蛋

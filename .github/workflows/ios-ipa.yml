@@ -12,7 +12,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
-      contents: write   # 创建 Release 需要写权限（默认只读会导致 403）
+      contents: write   # 发布 Release 需要写权限（默认只读会 403）
 
     steps:
       - name: 检出代码
@@ -26,11 +26,9 @@ jobs:
       - name: 安装 XcodeGen
         run: brew install xcodegen
 
-      # 阶段 0 的硬性门禁：物理核心测试不过就不出 IPA
-      # 用 --parallel：Swift 6.0.3 的 Linux corelibs-xctest 在串行模式下，跑完一个耗时用例后
-      # 下一个用例会挂死在 XCTWaiter.wait（与本项目代码无关，最小无关包同样复现）。
-      # --parallel 每个用例独立进程，已验证可靠且退出码正确（失败=1 / 通过=0）。
-      - name: 运行 VoxelCore 无头测试（不依赖 Metal）
+      # 阶段 0 的硬性门禁：核心包无头测试不过就不出 IPA。
+      # --parallel 让每个用例独立进程，避免串行模式下跑完耗时用例后挂死。
+      - name: 运行 VoxelCore 无头测试
         working-directory: VoxelCore
         run: swift test -c release --parallel
 
@@ -53,7 +51,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             | xcpretty
-          # 归档产物必须真的存在，否则立刻失败
+          # 归档产物必须真的存在（pipefail 已保证 xcodebuild 失败会中断）
           test -d build/VoxelWreck.xcarchive/Products/Applications/VoxelWreck.app
 
       - name: 打包 IPA
@@ -68,6 +66,14 @@ jobs:
           ls -la VoxelWreck-unsigned.ipa
           test -s VoxelWreck-unsigned.ipa
 
+      - name: 校验 IPA 内容
+        working-directory: App
+        run: |
+          set -euo pipefail
+          unzip -l build/VoxelWreck-unsigned.ipa | grep -q 'Payload/VoxelWreck.app/VoxelWreck'
+          unzip -l build/VoxelWreck-unsigned.ipa | grep -q 'Payload/VoxelWreck.app/default.metallib'
+          echo "IPA 结构校验通过（可执行文件 + 编译后的 Metal 库）"
+
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
@@ -80,7 +86,7 @@ jobs:
         with:
           files: App/build/VoxelWreck-unsigned.ipa
           body: |
-            未签名 IPA（阶段 0：P0 坍塌悬空修复）。
-            安装步骤见仓库 README 的“安装”一节。
+            未签名 IPA（阶段 0：流水线验证）。
+            安装步骤见仓库 README 的「安装未签名 IPA」一节。
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

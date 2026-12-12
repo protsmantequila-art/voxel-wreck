@@ -1,6 +1,11 @@
-.build/
-DerivedData/
-*.xcodeproj
-*.xcworkspace
+# SwiftPM
+VoxelCore/.build/
+
+# XcodeGen 生成的工程与构建产物
+App/*.xcodeproj/
 App/build/
+App/DerivedData/
+
+# 系统文件
 .DS_Store
+*.swp

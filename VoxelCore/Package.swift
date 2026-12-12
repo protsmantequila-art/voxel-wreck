@@ -4,12 +4,10 @@ import PackageDescription
 let package = Package(
     name: "VoxelCore",
     products: [
-        .library(name: "VoxelCore", targets: ["VoxelCore"]),
-        .executable(name: "voxel-report", targets: ["VoxelReport"])
+        .library(name: "VoxelCore", targets: ["VoxelCore"])
     ],
     targets: [
         .target(name: "VoxelCore"),
-        .executableTarget(name: "VoxelReport", dependencies: ["VoxelCore"]),
         .testTarget(name: "VoxelCoreTests", dependencies: ["VoxelCore"])
     ]
 )
