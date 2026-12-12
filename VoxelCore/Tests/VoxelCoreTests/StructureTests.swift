@@ -264,12 +264,20 @@ final class StructureTests: XCTestCase {
 
     /// 同一场景两次运行必须完全一致（复现能力）。
     func testDeterminism() {
-        func runOnce() -> Int {
+        func runOnce() -> String {
             let sc = Scenarios.chainExplosion()
             let (sim, _) = makeSim(spec: sc.spec, seed: 4242)
             run(sim, events: sc.events, seconds: 8)
-            return sim.grid.solidVoxels &+ sim.bodies.count &+ sim.particlesConverted
+            var parts: [String] = []
+            parts.append("grid=\(sim.grid.solidVoxels)")
+            parts.append("bodies=\(sim.bodies.count)")
+            parts.append("particles=\(sim.particlesConverted)")
+            parts.append("regions=\(sim.regions.count)")
+            for b in sim.bodies.sorted(by: { $0.id < $1.id }) {
+                parts.append(String(format: "#%d(%.4f,%.4f,%.4f)", b.id, b.position.x, b.position.y, b.position.z))
+            }
+            return parts.joined(separator: "|")
         }
-        XCTAssertEqual(runOnce(), runOnce(), "同一场景两次运行结果必须一致")
+        XCTAssertEqual(runOnce(), runOnce(), "同一场景两次运行结果必须完全一致（确定性复现）")
     }
 }

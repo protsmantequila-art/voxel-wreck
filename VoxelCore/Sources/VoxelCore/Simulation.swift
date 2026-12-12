@@ -699,7 +699,8 @@ public final class Simulation {
     private func runWatchdog() {
         let interval = Float(config.watchdogScanInterval)
         // 1) 静态悬空体素团：强制转为下落
-        var suspects = staticSuspects.filter { grid.isSolid($0) && solver.dist[$0] == StructureSolver.inf }
+        // Set 的遍历顺序在 Swift 里按进程随机，必须排序才能保证确定性复现
+        var suspects = Set(staticSuspects.filter { grid.isSolid($0) && solver.dist[$0] == StructureSolver.inf })
         fullScanTimer += interval
         if fullScanTimer >= 2.0 {
             fullScanTimer = 0
@@ -721,7 +722,7 @@ public final class Simulation {
             }
         }
         if !suspects.isEmpty {
-            let list = Array(suspects)
+            let list = suspects.sorted()
             staticSuspects.removeAll()
             note("看门狗: 发现 \(list.count) 个静态悬空体素，强制转下落")
             createRegions(from: list, reason: "看门狗")
