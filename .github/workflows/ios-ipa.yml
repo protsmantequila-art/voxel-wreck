@@ -80,6 +80,8 @@ jobs:
           echo "IPA 结构校验通过（可执行文件 + 编译后的 Metal 库）"
 
       - name: 上传构建产物
+        # artifact 服务偶发超时（GitHub 侧），不应阻断 Release 发布
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: VoxelWreck-unsigned-ipa
