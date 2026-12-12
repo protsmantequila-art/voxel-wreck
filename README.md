@@ -80,14 +80,22 @@ IPA 是**未签名**的，iPadOS 不允许直接安装，必须先侧载或自�
 - 免费 Apple ID 同时最多签 3 个应用，装满时需先删掉一个。
 - 侧载工具需要你在自己电脑上操作，**本项目不收集也不需要你的 Apple ID 或密码**。
 
-## Jolt Physics 集成风险（先说清楚）
+## Jolt Physics 集成评估（先说清楚）
 
-需求指定刚体物理优先用 Jolt Physics，不手写求解器。已知困难：
+需求指定刚体物理优先用 Jolt Physics，不手写求解器。阶段 0 已做一次可行性核查，结论是**可行，但有明确工作量**：
 
-- 沙箱是 **Linux，没有 Xcode / Apple SDK**，无法编译或验证 Objective-C++、iOS 静态库、Swift 与 C++ 的桥接，只能靠 macOS runner 反复迭代，每次约 3～5 分钟。
-- Jolt 需要以源码或静态库形式进入 XcodeGen 工程；CMake 的 iOS 交叉编译、架构切片（arm64 / arm64e）、bitcode 与 C++ 异常/RTTI 开关都可能在 CI 上首次失败。
-- Swift 不能直接调用 C++ 类（Swift 的 C++ interop 仍需 clang 模块与额外配置），因此要写一层 C 接口 + Objective-C++ 实现来桥接。
-- 阶段 0 与阶段 1 不涉及刚体物理，**我会在进入阶段 2 之前先做一次可集成性验证**（拉源码、CI 编译、跑一个最小刚体下落测试），并把结果如实报告。若确实不通，会第一时间告知并给出备选方案，不会用占位内容冒充。
+**有利证据**
+- Jolt 官方 `Build/` 提供 `cmake_xcode_ios.sh`，用 CMake 3.23+ 生成 iOS Xcode 工程；其 CMakeLists 对 iOS 已有特殊处理（模拟器 x86_64 追加 `-msse4.2 -mpopcnt`）。
+- 官方注明 iOS 脚本「因未配置代码签名只能在模拟器运行」——这与本项目的**未签名归档 + 侧载**流程不冲突，我们本来就不做开发者签名。
+- 已有第三方把 Jolt 5.4.0 预编译成 `Jolt.xcframework`（iOS/macOS/tvOS/visionOS，含 device 与 simulator 切片，MIT 许可），可作为 CI 构建失败时的备选路径。
+
+**实际困难**
+- 沙箱是 **Linux，没有 Xcode / Apple SDK**，无法在本机编译或验证 Objective-C++、iOS 静态库、Swift 与 C++ 的桥接，只能靠 macOS runner 迭代，每轮约 3 分钟。
+- **Swift 不能直接调用 Jolt 的 C++ 类**（即使是预编译 XCFramework 也只暴露 C++ API）。必须写一层 C 接口 + Objective-C++ 实现来桥接，这正是需求里「薄 C 或 Objective-C++ 封装」的含义，不是可选项。
+- 需要把 Jolt 源码或 XCFramework 纳入 XcodeGen 工程（或 SwiftPM 依赖），并让 CMake 产物与 `xcodebuild archive` 的 arm64 切片对齐；C++17、异常/RTTI、架构切片在 CI 上首次可能失败。
+- Jolt 的 `PhysicsSystem` 是多线程 + 确定性模拟，与本项目「每 0.5 秒扫描的看门狗」「体素删除时同步更新碰撞体」需要在同一线程序上协调，避免与 Jolt 的 job system 竞争。
+
+**计划**：阶段 0 与阶段 1 不涉及刚体物理。**进入阶段 2 之前先做一次可集成性验证**——在 CI 上编译 Jolt、跑一个最小刚体下落测试、确认 C 封装能从 Swift 调用，并把结果如实报告。若确实不通，第一时间告知并给出备选（含上面那个 XCFramework 路径），不会用占位内容冒充。
 
 ## 已知限制与未完成
 
