@@ -1,0 +1,50 @@
+name: VoxelWreck
+options:
+  bundleIdPrefix: com.voxelwreck
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+packages:
+  VoxelCore:
+    path: ../VoxelCore
+
+targets:
+  VoxelWreck:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+        excludes:
+          - "**/.DS_Store"
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: 体素爆破
+        UIRequiredDeviceCapabilities:
+          - metal
+          - raytracing
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortrait
+        UIRequiresFullScreen: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.voxelwreck.game
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MTL_ENABLE_DEBUG_INFO: INCLUDE_SOURCE
+        MTL_FAST_MATH: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        DEVELOPMENT_TEAM: ""
+    dependencies:
+      - package: VoxelCore
+        product: VoxelCore

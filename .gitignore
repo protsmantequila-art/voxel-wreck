@@ -1,0 +1,6 @@
+.build/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+App/build/
+.DS_Store
