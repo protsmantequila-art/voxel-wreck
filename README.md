@@ -19,7 +19,7 @@
 | `VoxelCore` | `Material`（木 / 砖 / 混凝土 / 钢筋 / 玻璃原创配色）、`VoxelWorld`（稀疏分块、跨块读写、O(1) 实体素计数）、`BuildingSpec`/`StageScene`（参数化 8 层测试楼 + 砖木附楼 + 地面道路）、`GreedyMesh`（三轴正负面掩码 + 最大矩形合并） |
 | `Renderer` | Metal 分块光栅化、深度缓冲、方向光 + 半球环境光、程序化 10 cm 体素格线、距离雾、ACES |
 | `App` | 第一人称相机、左下虚拟摇杆、右侧滑动转视角、升降 / 加速 / 重置按钮、HUD（FPS / 帧耗时 / 分辨率 / 顶点 / 绘制次数 / 体素 / 分块 / 位置）、准星 |
-| 输入 | 触控手柄（`GCController` 左右摇杆、A/B 升降）、鼠标 / 触控板指针（`GCMouse`）、键盘（WASD / 空格 / Q / Shift，走 UIKit presses 事件） |
+| 输入 | 触控手柄（`GCController` 左右摇杆、A/B 升降）、鼠标 / 触控板指针（`GCMouse`）、键盘（WASD / 空格 / Q / Shift，走 UIKit presses 事件）；方向约定统一由 `VoxelCore.FirstPersonCore` 定义并有回归测试 |
 
 无头实测数据（`swift run -c release voxel-report`，Linux 与 CI 一致）：
 
@@ -30,12 +30,13 @@
 
 ## 阶段 1 验证清单
 
-- [x] `VoxelCore` 无头测试 16 项全绿（含合并正确性、单位法线、确定性、跨块无内部面、场景材质齐备、合并比）
+- [x] `VoxelCore` 无头测试 25 项全绿（含合并正确性、单位法线、确定性、跨块无内部面、场景材质齐备、合并比，以及第一人称左右方向约定回归）
 - [x] 参数化 8 层测试楼可在 Linux / macOS 确定性生成
 - [x] 贪心合并网格规模 < 朴素面数的 1/20
 - [x] Metal 着色器在 macOS runner 上编译进 `default.metallib`
 - [x] `xcodebuild archive` 未签名归档成功、IPA 结构校验通过（arm64 Mach-O、`default.metallib`、iOS 17、`com.voxelwreck.game`）
-- [x] GitHub Release `v0.1.1` 已发布；当日 macOS runner 队列与 artifact 服务多次超时 / 排队取消，资产由已成功的 CI 构建产物直接发布
+- [x] GitHub Release 已发布；当日 macOS runner 队列与 artifact 服务多次超时 / 排队取消，资产由已成功的 CI 构建产物直接发布
+- [x] `v0.1.2` 修复真机反馈的左右反向（右滑转视角、摇杆左右、A/D、手柄右摇杆、鼠标），方向约定抽到 `VoxelCore` 并加回归测试
 - [ ] **真机侧载安装，确认第一人称移动与视角操作手感**（需要你的反馈）
 
 阶段 0 已全部通过（含真机看到旋转体素方块与帧率）。
@@ -47,7 +48,7 @@
 - **键鼠**：WASD 移动、空格上升、Q 下降、Shift 加速、鼠标 / 触控板移动转视角。
 - 阶段 1 的相机是**自由飞行**（无重力、无碰撞）：为了先验证场景与渲染，人物碰撞与刚体物理按流程留到阶段 2。
 
-> 版本说明：`v0.0.1` 是阶段 0 验证应用（bundle id `com.voxelwreck.stage0`）；阶段 1 起 bundle id 固定为 `com.voxelwreck.game`，后续阶段可直接覆盖安装。阶段 0 那个应用可以删掉。
+> 版本说明：`v0.0.1` 是阶段 0 验证应用（bundle id `com.voxelwreck.stage0`）；阶段 1 起 bundle id 固定为 `com.voxelwreck.game`，后续阶段可直接覆盖安装。阶段 0 那个应用可以删掉。`v0.1.1` 是真机首版，`v0.1.2` 修复了左右方向反转，直接覆盖安装即可。
 
 ## 本地复现
 
@@ -74,7 +75,7 @@ cp -R build/VoxelWreck.xcarchive/Products/Applications/VoxelWreck.app build/Payl
 
 ## 安装未签名 IPA
 
-下载地址：<https://github.com/protsmantequila-art/voxel-wreck/releases/download/v0.1.1/VoxelWreck-unsigned.ipa>（发布页：<https://github.com/protsmantequila-art/voxel-wreck/releases/tag/v0.1.1>）
+下载地址：<https://github.com/protsmantequila-art/voxel-wreck/releases/download/v0.1.2/VoxelWreck-unsigned.ipa>（发布页：<https://github.com/protsmantequila-art/voxel-wreck/releases/tag/v0.1.2>）
 
 IPA 是**未签名**的，iPadOS 不允许直接安装，必须先侧载或自签名。以下任选一种：
 

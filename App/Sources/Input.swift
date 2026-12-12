@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import VoxelCore
 
 /// 每帧从输入层取一次的快照。look 是「累计增量」，取走后清零。
 struct InputSnapshot {
@@ -90,30 +91,23 @@ struct FirstPersonCamera {
     static let spawn = FirstPersonCamera(position: SIMD3<Float>(0, 1.9, -22),
                                         yaw: 0, pitch: 0.05)
 
-    var forward: SIMD3<Float> {
-        SIMD3<Float>(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
-    }
-
-    var horizontalForward: SIMD3<Float> {
-        SIMD3<Float>(sin(yaw), 0, cos(yaw))
-    }
-
-    var right: SIMD3<Float> {
-        SIMD3<Float>(cos(yaw), 0, -sin(yaw))
-    }
+    // 方向约定统一来自 VoxelCore，避免 Metal 侧与输入侧各写一套导致左右反转
+    var forward: SIMD3<Float> { FirstPersonCore.forward(yaw: yaw, pitch: pitch) }
+    var horizontalForward: SIMD3<Float> { FirstPersonCore.horizontalForward(yaw: yaw) }
+    var right: SIMD3<Float> { FirstPersonCore.right(yaw: yaw) }
 
     mutating func update(dt: Float, input: InputSnapshot) {
         if input.reset {
             self = .spawn
             return
         }
-        yaw += input.look.x * 0.0032
-        pitch -= input.look.y * 0.0032
-        pitch = min(max(pitch, -1.45), 1.45)
+        let look = FirstPersonCore.applyLook(yaw: yaw, pitch: pitch,
+                                             dx: input.look.x, dy: input.look.y)
+        yaw = look.yaw
+        pitch = look.pitch
 
-        var d = right * input.move.x + horizontalForward * input.move.y
-        let len = sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
-        if len > 1 { d = d * (1.0 / len) }
+        let d = FirstPersonCore.moveDirection(yaw: yaw, strafe: input.move.x,
+                                             forwardAmount: input.move.y)
         let speed: Float = input.boost ? 12 : 5
         position += d * (speed * dt)
         position.y += input.vertical * speed * dt
