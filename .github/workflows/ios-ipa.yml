@@ -93,8 +93,8 @@ jobs:
         with:
           files: App/build/VoxelWreck-unsigned.ipa
           body: |
-            未签名 IPA（阶段 1：体素场景、第一人称移动、基础渲染）。
-            真机操作：左摇杆移动、右侧滑动转视角，右下按钮升降 / 加速 / 重置；
-            支持手柄与键鼠。安装步骤见仓库 README 的「安装未签名 IPA」一节。
+            未签名 IPA（v0.2.0：左右方向修复 + 体素破坏 / 承重坍塌玩法）。
+            真机操作：左摇杆移动、右侧滑动转视角；工具菜单选拆除工具后点「发射」，
+            灾难菜单触发连锁坍塌，调试按钮按颜色显示支撑状态。安装步骤见 README。
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

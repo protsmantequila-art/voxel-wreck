@@ -40,6 +40,9 @@ public struct Chunk: Sendable {
         return cells[Chunk.index(x, y, z)]
     }
 
+    /// 供渲染层做分块差异检测（避免每帧重建全部网格）
+    public func contentEquals(_ other: Chunk) -> Bool { cells == other.cells }
+
     public mutating func set(_ x: Int, _ y: Int, _ z: Int, _ value: UInt8) {
         guard Chunk.inBounds(x, y, z) else { return }
         let i = Chunk.index(x, y, z)

@@ -1,6 +1,7 @@
 import SwiftUI
 import MetalKit
 import UIKit
+import VoxelCore
 
 /// 让 MTKView 成为第一响应者，用 presses 事件接键盘（WASD / 空格 / Q / Shift）。
 private final class InputMTKView: MTKView {
@@ -49,8 +50,9 @@ private final class InputMTKView: MTKView {
 private struct MetalCanvas: UIViewRepresentable {
     @ObservedObject var stats: FrameStats
     let input: InputState
+    let actions: GameActions
 
-    func makeCoordinator() -> Coordinator { Coordinator(stats: stats, input: input) }
+    func makeCoordinator() -> Coordinator { Coordinator(stats: stats, input: input, actions: actions) }
 
     func makeUIView(context: Context) -> MTKView {
         let view = InputMTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
@@ -70,17 +72,21 @@ private struct MetalCanvas: UIViewRepresentable {
     final class Coordinator {
         private let stats: FrameStats
         private let input: InputState
+        private let actions: GameActions
         private var renderer: VoxelRenderer?
 
-        init(stats: FrameStats, input: InputState) {
+        init(stats: FrameStats, input: InputState, actions: GameActions) {
             self.stats = stats
             self.input = input
+            self.actions = actions
         }
 
         func attach(_ view: MTKView) {
             guard let device = view.device else { return }
-            renderer = VoxelRenderer(device: device, stats: stats, input: input)
-            view.delegate = renderer
+            let r = VoxelRenderer(device: device, stats: stats, input: input)
+            renderer = r
+            actions.renderer = r
+            view.delegate = r
         }
     }
 }
@@ -165,11 +171,20 @@ private struct LookArea: View {
 struct ContentView: View {
     @StateObject private var stats = FrameStats()
     @State private var input = InputState()
+    @State private var actions = GameActions()
+
+    private func chip(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .bold, design: .monospaced))
+            .foregroundColor(.white)
+            .padding(9)
+            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
+    }
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                MetalCanvas(stats: stats, input: input)
+                MetalCanvas(stats: stats, input: input, actions: actions)
                     .ignoresSafeArea()
 
                 // 右侧滑动转视角（不遮挡左半屏摇杆）
@@ -201,7 +216,7 @@ struct ContentView: View {
                     Text("VOXELWRECK")
                         .font(.system(size: 20, weight: .heavy, design: .monospaced))
                         .foregroundColor(.white)
-                    Text("阶段 1 · 体素场景 / 第一人称")
+                    Text("体素破坏沙盒 · 第一人称")
                         .font(.footnote)
                         .foregroundColor(.orange)
                     Divider().background(.white.opacity(0.3))
@@ -221,6 +236,17 @@ struct ContentView: View {
                         .font(.caption.monospaced()).foregroundColor(.white.opacity(0.85))
                     Text("位置 \(stats.position)")
                         .font(.caption.monospaced()).foregroundColor(.white.opacity(0.85))
+                    Text("悬空 \(stats.floatingVoxels) · 碎块 \(stats.debrisCount) · 日志 \(stats.logCount)")
+                        .font(.caption.monospaced())
+                        .foregroundColor(stats.floatingVoxels == 0 ? .green : .red)
+                    Text("工具 \(stats.tool) · 调试 \(stats.debugMode ? "开" : "关")")
+                        .font(.caption.monospaced()).foregroundColor(.white.opacity(0.85))
+                    if !stats.notice.isEmpty {
+                        Text(stats.notice)
+                            .font(.caption2)
+                            .foregroundColor(.orange)
+                            .lineLimit(2)
+                    }
                     Text("贪心合并 · 半球光 · 距离雾 · ACES")
                         .font(.caption2).foregroundColor(.white.opacity(0.6))
                 }
@@ -240,34 +266,52 @@ struct ContentView: View {
                     .padding(.bottom, 30)
                 }
 
-                // 右下按钮
+                // 右下：工具 / 灾难 / 调试 / 重置，以及发射与升降加速
                 VStack {
                     Spacer()
-                    HStack(spacing: 14) {
-                        Spacer()
-                        Button("重置") { input.requestReset() }
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
-                            .padding(10)
-                            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
-                        HoldButton(label: "↓", color: .blue) {
-                            input.setVertical(-1)
-                        } up: { input.setVertical(0) }
-                        HoldButton(label: "↑", color: .blue) {
-                            input.setVertical(1)
-                        } up: { input.setVertical(0) }
-                        HoldButton(label: "⇧", color: .orange) {
-                            input.setBoost(true)
-                        } up: { input.setBoost(false) }
+                    VStack(alignment: .trailing, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Menu {
+                                ForEach(GameTool.allCases) { tool in
+                                    Button(tool.rawValue) { actions.select(tool) }
+                                }
+                            } label: { chip("工具") }
+                            Menu {
+                                ForEach(DisasterKind.allCases, id: \.rawValue) { kind in
+                                    Button(kind.rawValue) { actions.disaster(kind) }
+                                }
+                            } label: { chip("灾难") }
+                            Button { actions.toggleDebug() } label: { chip("调试") }
+                            Button { actions.reset(); input.requestReset() } label: { chip("重置") }
+                        }
+                        HStack(spacing: 12) {
+                            Button { actions.fire() } label: {
+                                Text("发射")
+                                    .font(.system(size: 15, weight: .heavy, design: .monospaced))
+                                    .foregroundColor(.white)
+                                    .frame(width: 78, height: 62)
+                                    .background(.orange.opacity(0.85),
+                                                in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            HoldButton(label: "↓", color: .blue) {
+                                input.setVertical(-1)
+                            } up: { input.setVertical(0) }
+                            HoldButton(label: "↑", color: .blue) {
+                                input.setVertical(1)
+                            } up: { input.setVertical(0) }
+                            HoldButton(label: "⇧", color: .orange) {
+                                input.setBoost(true)
+                            } up: { input.setBoost(false) }
+                        }
                     }
-                    .padding(.trailing, 30)
-                    .padding(.bottom, 34)
+                    .padding(.trailing, 26)
+                    .padding(.bottom, 28)
                 }
 
                 // 底部操作提示
                 VStack {
                     Spacer()
-                    Text("左摇杆移动 · 右侧滑动转视角 · 手柄/键鼠：WASD 移动、Q/空格 升降、Shift 加速")
+                    Text("左摇杆移动 · 右侧滑动转视角 · 工具菜单选拆除工具后点「发射」朝准星破坏 · 灾难菜单触发连锁坍塌 · 手柄/键鼠：WASD、Q/空格、Shift")
                         .font(.caption2)
                         .foregroundColor(.white.opacity(0.65))
                         .padding(.bottom, 6)

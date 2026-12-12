@@ -5,7 +5,7 @@ import MetalKit
 import simd
 import VoxelCore
 
-/// 帧率等实时统计，供 SwiftUI HUD 显示
+/// 帧率与模拟状态，供 SwiftUI HUD 显示
 final class FrameStats: ObservableObject {
     @Published var fps: Double = 0
     @Published var averageFrameMs: Double = 0
@@ -15,6 +15,52 @@ final class FrameStats: ObservableObject {
     @Published var chunkCount: Int = 0
     @Published var voxelCount: Int = 0
     @Published var position: String = ""
+    @Published var floatingVoxels: Int = 0
+    @Published var debrisCount: Int = 0
+    @Published var logCount: Int = 0
+    @Published var tool: String = "大锤"
+    @Published var debugMode: Bool = false
+    @Published var notice: String = ""
+}
+
+/// 四种原创拆除工具，作用于准星前方
+enum GameTool: String, CaseIterable, Identifiable {
+    case hammer = "大锤"
+    case charge = "遥控炸药"
+    case rocket = "火箭筒"
+    case ball = "拆楼铁球"
+
+    var id: String { rawValue }
+    var radius: Int {
+        switch self {
+        case .hammer: return 2
+        case .charge: return 4
+        case .rocket: return 6
+        case .ball: return 9
+        }
+    }
+    var power: Int {
+        switch self {
+        case .hammer: return 3000
+        case .charge: return 9000
+        case .rocket: return 16000
+        case .ball: return 26000
+        }
+    }
+}
+
+/// SwiftUI 按钮 → 渲染循环的桥
+final class GameActions {
+    weak var renderer: VoxelRenderer?
+
+    func select(_ tool: GameTool) {
+        renderer?.selectedTool = tool
+        renderer?.notice(tool.rawValue + " 已就绪")
+    }
+    func fire() { renderer?.fire() }
+    func disaster(_ kind: DisasterKind) { renderer?.applyDisaster(kind) }
+    func reset() { renderer?.reset() }
+    func toggleDebug() { renderer?.toggleDebug() }
 }
 
 /// 与 Shaders.metal 中 Uniforms 完全一致的布局（112 字节）
@@ -25,17 +71,30 @@ private struct Uniforms {
     var fog: SIMD4<Float>
 }
 
-/// 阶段 1 渲染器：逐分块绘制贪心合并网格。
+private struct MeshEntry {
+    let buffer: MTLBuffer
+    let count: Int
+}
+
+/// 阶段 1 渲染 + 阶段 2 破坏模拟：逐分块绘制贪心合并网格，
+/// 只对内容变化的分块（及其邻居）重建网格，避免每帧全量生成。
 final class VoxelRenderer: NSObject, MTKViewDelegate {
+    private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
-    private let meshes: [(buffer: MTLBuffer, count: Int)]
     private let stats: FrameStats
     private let input: InputState
     private let external: ExternalInput
 
+    private var sim: DestructionSim
     private var camera = FirstPersonCamera.spawn
+    private var meshes: [ChunkKey: MeshEntry] = [:]
+    private var meshOrder: [ChunkKey] = []
+    private var lastRenderWorld = VoxelWorld()
+    private var debugEnabled = false
+    var selectedTool: GameTool = .hammer
+
     private var lastFrame = CFAbsoluteTimeGetCurrent()
     private var lastSample = CFAbsoluteTimeGetCurrent()
     private var sampledFrames = 0
@@ -75,35 +134,121 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
             return nil
         }
         guard let depth = device.makeDepthStencilState(descriptor: depthDescriptor) else { return nil }
+
+        self.device = device
         self.depthState = depth
         self.commandQueue = queue
         self.stats = stats
         self.input = input
-
-        // 场景与网格都在 VoxelCore 里生成（Linux / CI 可无头验证）
-        let world = StageScene.makeStage1()
-        let built = GreedyMesh.buildAll(world: world)
-        var meshes: [(buffer: MTLBuffer, count: Int)] = []
-        var vertices = 0
-        for item in built {
-            let count = item.vertices.count / GreedyMesh.floatsPerVertex
-            guard let buffer = device.makeBuffer(bytes: item.vertices,
-                                                 length: item.vertices.count * MemoryLayout<Float>.size,
-                                                 options: .storageModeShared) else { return nil }
-            meshes.append((buffer, count))
-            vertices += count
-        }
-        self.meshes = meshes
+        self.sim = DestructionSim(world: StageScene.makeStage1())
         self.external = ExternalInput(state: input)
         super.init()
 
-        DispatchQueue.main.async {
-            stats.vertexCount = vertices
-            stats.drawCalls = meshes.count
-            stats.chunkCount = world.chunkCount
-            stats.voxelCount = world.solidCount
+        rebuildMeshes()
+    }
+
+    // MARK: - 分块网格增量更新
+
+    private func tint(for mark: SupportMark?) -> SIMD3<Float> {
+        switch mark ?? .supported {
+        case .supported: return SIMD3<Float>(0.20, 0.85, 0.32)
+        case .pending: return SIMD3<Float>(1.00, 0.78, 0.15)
+        case .floating: return SIMD3<Float>(1.00, 0.22, 0.22)
+        case .sleeping: return SIMD3<Float>(0.28, 0.48, 1.00)
         }
     }
+
+    private func rebuildMeshes() {
+        let rw = sim.renderWorld()
+        var changed = Set<ChunkKey>()
+        let keys = Set(lastRenderWorld.sortedChunkKeys).union(Set(rw.sortedChunkKeys))
+        for k in keys {
+            let a = lastRenderWorld.chunk(at: k)
+            let b = rw.chunk(at: k)
+            let equal: Bool
+            if let a = a, let b = b { equal = a.contentEquals(b) }
+            else { equal = (a == nil && b == nil) }
+            if !equal {
+                changed.insert(k)
+                for (dx, dy, dz) in VoxelCoord.neighbors {
+                    changed.insert(ChunkKey(k.x + dx, k.y + dy, k.z + dz))
+                }
+            }
+        }
+
+        if !changed.isEmpty {
+            let marks = debugEnabled ? sim.chunkMarks() : [:]
+            for k in changed {
+                guard rw.chunk(at: k) != nil else {
+                    meshes.removeValue(forKey: k)
+                    continue
+                }
+                var v = GreedyMesh.build(world: rw, key: k)
+                if debugEnabled {
+                    let t = tint(for: marks[k])
+                    var i = 6
+                    while i < v.count {
+                        v[i] = t.x; v[i + 1] = t.y; v[i + 2] = t.z
+                        i += GreedyMesh.floatsPerVertex
+                    }
+                }
+                if v.isEmpty {
+                    meshes.removeValue(forKey: k)
+                } else if let buffer = device.makeBuffer(bytes: v,
+                                                         length: v.count * MemoryLayout<Float>.size,
+                                                         options: .storageModeShared) {
+                    meshes[k] = MeshEntry(buffer: buffer,
+                                          count: v.count / GreedyMesh.floatsPerVertex)
+                }
+            }
+            meshOrder = meshes.keys.sorted()
+        }
+        lastRenderWorld = rw
+    }
+
+    // MARK: - 玩法动作
+
+    func notice(_ text: String) {
+        DispatchQueue.main.async { self.stats.notice = text }
+    }
+
+    func fire() {
+        let p = camera.position + camera.forward * 10.0
+        let s = VoxelWorld.voxelSize
+        let c = VoxelCoord(Int((p.x / s).rounded()),
+                           Int((p.y / s).rounded()),
+                           Int((p.z / s).rounded()))
+        let t = selectedTool
+        sim.explode(at: c, radius: t.radius, power: t.power)
+        notice("\(t.rawValue) → (\(c.x), \(c.y), \(c.z))")
+    }
+
+    func applyDisaster(_ kind: DisasterKind) {
+        Disaster.apply(kind, to: sim, intensity: 1.0)
+        notice("灾难：\(kind.rawValue)")
+    }
+
+    func reset() {
+        sim = DestructionSim(world: StageScene.makeStage1())
+        camera = .spawn
+        meshes.removeAll()
+        meshOrder = []
+        lastRenderWorld = VoxelWorld()
+        rebuildMeshes()
+        notice("场景已重置")
+    }
+
+    func toggleDebug() {
+        debugEnabled.toggle()
+        meshes.removeAll()
+        meshOrder = []
+        lastRenderWorld = VoxelWorld()
+        rebuildMeshes()
+        DispatchQueue.main.async { self.stats.debugMode = self.debugEnabled }
+        notice(debugEnabled ? "调试视图：绿=已支撑 黄=预兆 红=悬空 蓝=休眠" : "调试视图已关闭")
+    }
+
+    // MARK: - MTKViewDelegate
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         DispatchQueue.main.async {
@@ -123,6 +268,8 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
 
         external.tick()
         camera.update(dt: Float(dt), input: input.snapshot())
+        sim.step(dt: Double(dt))
+        rebuildMeshes()
 
         let aspect = Float(view.drawableSize.width / max(view.drawableSize.height, 1))
         let proj = CameraMath.perspective(fovy: .pi / 3.0, aspect: aspect,
@@ -138,7 +285,8 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
         encoder.setDepthStencilState(depthState)
         encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.size, index: 1)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.size, index: 1)
-        for mesh in meshes {
+        for key in meshOrder {
+            guard let mesh = meshes[key] else { continue }
             encoder.setVertexBuffer(mesh.buffer, offset: 0, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.count)
         }
@@ -152,10 +300,20 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
             let fps = Double(sampledFrames) / sampleDt
             let ms = sampleDt * 1000.0 / Double(sampledFrames)
             let p = camera.position
+            let report = sim.floatingReport()
+            let vertices = meshes.values.reduce(0) { $0 + $1.count }
             DispatchQueue.main.async {
                 self.stats.fps = fps
                 self.stats.averageFrameMs = ms
                 self.stats.position = String(format: "%.1f, %.1f, %.1f", p.x, p.y, p.z)
+                self.stats.vertexCount = vertices
+                self.stats.drawCalls = self.meshOrder.count
+                self.stats.chunkCount = self.sim.world.chunkCount
+                self.stats.voxelCount = self.sim.world.solidCount
+                self.stats.floatingVoxels = report.unsupportedVoxels
+                self.stats.debrisCount = self.sim.debris.count
+                self.stats.logCount = self.sim.log.count
+                self.stats.tool = self.selectedTool.rawValue
             }
             sampledFrames = 0
             lastSample = now

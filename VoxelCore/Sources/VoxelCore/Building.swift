@@ -54,16 +54,16 @@ public enum StageScene {
     public static func makeStage1(spec: BuildingSpec = BuildingSpec()) -> VoxelWorld {
         var w = VoxelWorld()
 
-        // 地面：2 体素厚（20 cm），足够大的广场
-        w.fill(x0: -80, x1: 80, y0: 0, y1: 1, z0: -80, z1: 80,
+        // 地面：3 体素厚（30 cm），足够大的广场；y=0 层是承重求解器的地基源
+        w.fill(x0: -80, x1: 80, y0: 0, y1: 2, z0: -80, z1: 80,
                material: Material.ground.rawValue)
 
         // 原创配色道路：横穿广场的浅色混凝土带 + 两侧钢质路缘
-        w.fill(x0: -80, x1: 80, y0: 2, y1: 2, z0: -6, z1: 6,
+        w.fill(x0: -80, x1: 80, y0: 3, y1: 3, z0: -6, z1: 6,
                material: Material.concrete.rawValue)
-        w.fill(x0: -80, x1: 80, y0: 2, y1: 2, z0: -7, z1: -7,
+        w.fill(x0: -80, x1: 80, y0: 3, y1: 3, z0: -7, z1: -7,
                material: Material.steel.rawValue)
-        w.fill(x0: -80, x1: 80, y0: 2, y1: 2, z0: 7, z1: 7,
+        w.fill(x0: -80, x1: 80, y0: 3, y1: 3, z0: 7, z1: 7,
                material: Material.steel.rawValue)
 
         buildTower(&w, spec: spec, originX: -spec.width / 2, originZ: -spec.depth / 2)
