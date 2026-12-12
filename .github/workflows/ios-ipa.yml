@@ -9,7 +9,7 @@ on:
 jobs:
   build:
     name: 测试 + 构建 IPA
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     permissions:
       contents: write   # 发布 Release 需要写权限（默认只读会 403）
