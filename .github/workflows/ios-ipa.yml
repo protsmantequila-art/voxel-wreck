@@ -39,6 +39,7 @@ jobs:
       - name: 构建并归档（未签名）
         working-directory: App
         run: |
+          set -euo pipefail
           xcodebuild archive \
             -project VoxelWreck.xcodeproj \
             -scheme VoxelWreck \
@@ -49,27 +50,21 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            | xcpretty || xcodebuild archive \
-            -project VoxelWreck.xcodeproj \
-            -scheme VoxelWreck \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath build/VoxelWreck.xcarchive \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM=""
+            | xcpretty
+          # 归档产物必须真的存在，否则立刻失败
+          test -d build/VoxelWreck.xcarchive/Products/Applications/VoxelWreck.app
 
       - name: 打包 IPA
         working-directory: App
         run: |
-          set -e
+          set -euo pipefail
           rm -rf build/Payload
           mkdir -p build/Payload
           cp -R build/VoxelWreck.xcarchive/Products/Applications/VoxelWreck.app build/Payload/
           cd build
           zip -qry VoxelWreck-unsigned.ipa Payload
           ls -la VoxelWreck-unsigned.ipa
+          test -s VoxelWreck-unsigned.ipa
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4

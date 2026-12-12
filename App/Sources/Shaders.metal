@@ -54,9 +54,23 @@ static float3 aces(float3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-// 体素 DDA：返回命中体素坐标，未命中返回 -1
-static int traceVoxels(texture3d<ushort> voxels, float3 ro, float3 rd,
-                       float3 gridSize, float tMax, out float tHit, out int hitMat, out int hitClass) {
+// 体素 DDA 的返回结果（MSL 不支持 out 参数，用结构体返回）
+struct VoxelHit {
+    int   hit;      // 0 = 命中，-1 = 未命中
+    float t;        // 命中距离
+    int   mat;      // 材质编号
+    int   cls;      // 支撑分类
+};
+
+// 体素 DDA
+static VoxelHit traceVoxels(texture3d<ushort> voxels, float3 ro, float3 rd,
+                            float3 gridSize, float tMax) {
+    VoxelHit result;
+    result.hit = -1;
+    result.t = -1.0;
+    result.mat = 0;
+    result.cls = 0;
+
     float3 inv = 1.0 / rd;
     float3 t0 = (float3(0.0) - ro) * inv;
     float3 t1 = (gridSize - ro) * inv;
@@ -64,10 +78,7 @@ static int traceVoxels(texture3d<ushort> voxels, float3 ro, float3 rd,
     float3 tmax = max(t0, t1);
     float tEnter = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
     float tExit = min(min(tmax.x, tmax.y), min(tmax.z, tMax));
-    tHit = -1.0;
-    hitMat = 0;
-    hitClass = 0;
-    if (tEnter > tExit) { return -1; }
+    if (tEnter > tExit) { return result; }
 
     float3 pos = ro + rd * (tEnter + 1e-4);
     float3 cell = floor(pos);
@@ -83,12 +94,13 @@ static int traceVoxels(texture3d<ushort> voxels, float3 ro, float3 rd,
     for (int i = 0; i < 512; i++) {
         if (cell.x < 0 || cell.y < 0 || cell.z < 0 ||
             cell.x >= gridSize.x || cell.y >= gridSize.y || cell.z >= gridSize.z) { break; }
-        ushort v = voxels.read(uint3(cell));
-        if ((v & 0xFF) != 0) {
-            tHit = t;
-            hitMat = v & 0xFF;
-            hitClass = (v >> 8) & 0xFF;
-            return 0;
+        ushort4 v = voxels.read(uint3(cell));
+        if ((v.x & 0xFF) != 0) {
+            result.hit = 0;
+            result.t = t;
+            result.mat = int(v.x & 0xFF);
+            result.cls = int((v.x >> 8) & 0xFF);
+            return result;
         }
         if (tNext.x < tNext.y && tNext.x < tNext.z) {
             t = tNext.x; tNext.x += tDelta.x; cell.x += stepv.x;
@@ -99,7 +111,7 @@ static int traceVoxels(texture3d<ushort> voxels, float3 ro, float3 rd,
         }
         if (t > tExit) { break; }
     }
-    return -1;
+    return result;
 }
 
 fragment float4 fragmentMain(VSOut in [[stage_in]],
@@ -114,10 +126,13 @@ fragment float4 fragmentMain(VSOut in [[stage_in]],
     float3 sky = mix(float3(0.55, 0.68, 0.86), float3(0.20, 0.32, 0.55), clamp(rd.z * 0.5 + 0.5, 0.0, 1.0));
     float3 col = sky;
 
-    float tHit; int mat; int cls;
     float3 worldSize = u.gridSize * u.voxelSize;
     // 先与地面 (z = voxelSize) 求交，作为天空/地面分界
-    if (traceVoxels(voxels, ro, rd, u.gridSize, 400.0, tHit, mat, cls) == 0) {
+    VoxelHit primary = traceVoxels(voxels, ro, rd, u.gridSize, 400.0);
+    if (primary.hit == 0) {
+        float tHit = primary.t;
+        int mat = primary.mat;
+        int cls = primary.cls;
         float3 hitPos = ro + rd * tHit;
         // 粗略法线：用命中点所在格内的偏移决定
         float3 cellPos = hitPos / u.voxelSize;
@@ -129,10 +144,9 @@ fragment float4 fragmentMain(VSOut in [[stage_in]],
         else { n.z = (f.z < 0.5) ? -1.0 : 1.0; }
 
         // 阴影：朝光源方向再走一遍
-        float tS; int mS; int cS;
         float3 lro = hitPos + n * u.voxelSize * 0.6;
         float shadow = 1.0;
-        if (traceVoxels(voxels, lro, normalize(u.lightDir), u.gridSize, 60.0, tS, mS, cS) == 0) {
+        if (traceVoxels(voxels, lro, normalize(u.lightDir), u.gridSize, 60.0).hit == 0) {
             shadow = 0.25;
         }
         // 环境光遮蔽：沿法线方向探测
@@ -140,7 +154,8 @@ fragment float4 fragmentMain(VSOut in [[stage_in]],
         for (int k = 1; k <= 3; k++) {
             float3 probe = hitPos + n * u.voxelSize * (0.6 + float(k) * 0.8);
             uint3 pc = uint3(clamp(probe / u.voxelSize, float3(0.0), u.gridSize - 1.0));
-            if ((voxels.read(pc) & 0xFF) != 0) { ao -= 0.18; }
+            ushort4 pv = voxels.read(pc);
+            if ((pv.x & 0xFF) != 0) { ao -= 0.18; }
         }
         ao = max(ao, 0.35);
 
