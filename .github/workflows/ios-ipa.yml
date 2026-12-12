@@ -11,6 +11,8 @@ jobs:
     name: 测试 + 构建 IPA
     runs-on: macos-15
     timeout-minutes: 60
+    permissions:
+      contents: write   # 创建 Release 需要写权限（默认只读会导致 403）
 
     steps:
       - name: 检出代码
