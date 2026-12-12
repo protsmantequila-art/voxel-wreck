@@ -27,9 +27,8 @@ private final class InputMTKView: MTKView {
         var handled = false
         let allowed: Set<String> = ["w", "a", "s", "d", "q", " "]
         for p in presses {
-            guard let key = p.key,
-                  let chars = key.charactersIgnoringModifiers else { continue }
-            let c = chars.lowercased()
+            guard let key = p.key else { continue }
+            let c = key.charactersIgnoringModifiers.lowercased()
             if allowed.contains(c) {
                 if down { keys.insert(c) } else { keys.remove(c) }
                 handled = true

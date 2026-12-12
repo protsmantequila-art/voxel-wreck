@@ -122,7 +122,7 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
         lastFrame = now
 
         external.tick()
-        camera.update(dt: dt, input: input.snapshot())
+        camera.update(dt: Float(dt), input: input.snapshot())
 
         let aspect = Float(view.drawableSize.width / max(view.drawableSize.height, 1))
         let proj = CameraMath.perspective(fovy: .pi / 3.0, aspect: aspect,
