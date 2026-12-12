@@ -2,7 +2,7 @@
 ///
 /// 阶段 0 只用它在 Linux / CI 上验证「无头测试门禁」能跑通；
 /// 连通性、承重、结构分块等游戏逻辑按流程留到阶段 2。
-public struct Chunk {
+public struct Chunk: Sendable {
     /// 每个分块的边长（体素数）
     public static let size = 16
     public static let volume = size * size * size
@@ -14,11 +14,15 @@ public struct Chunk {
     /// 稠密存储；0 = 空气，非 0 = 材质编号
     private var cells: [UInt8]
 
+    /// 实时维护的实体素计数（避免每次 set 都扫描整个分块）
+    public private(set) var solidCount: Int
+
     public init(cx: Int, cy: Int, cz: Int) {
         self.cx = cx
         self.cy = cy
         self.cz = cz
         self.cells = [UInt8](repeating: 0, count: Chunk.volume)
+        self.solidCount = 0
     }
 
     @inline(__always)
@@ -38,10 +42,11 @@ public struct Chunk {
 
     public mutating func set(_ x: Int, _ y: Int, _ z: Int, _ value: UInt8) {
         guard Chunk.inBounds(x, y, z) else { return }
-        cells[Chunk.index(x, y, z)] = value
-    }
-
-    public var solidCount: Int {
-        cells.reduce(0) { $0 + ($1 == 0 ? 0 : 1) }
+        let i = Chunk.index(x, y, z)
+        let wasSolid = cells[i] != 0
+        let isSolid = value != 0
+        cells[i] = value
+        if wasSolid && !isSolid { solidCount -= 1 }
+        if !wasSolid && isSolid { solidCount += 1 }
     }
 }

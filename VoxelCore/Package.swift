@@ -8,6 +8,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "VoxelCore"),
+        .executableTarget(name: "voxel-report", dependencies: ["VoxelCore"]),
         .testTarget(name: "VoxelCoreTests", dependencies: ["VoxelCore"])
     ]
 )

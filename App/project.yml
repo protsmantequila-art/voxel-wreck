@@ -6,6 +6,11 @@ options:
   groupSortPosition: top
   createIntermediateGroups: true
 
+# VoxelCore 是纯 Swift 本地包：CI 里既跑无头测试，也被 App 以模块方式引用
+packages:
+  VoxelCore:
+    path: ../VoxelCore
+
 settings:
   base:
     SWIFT_VERSION: "5.10"
@@ -26,10 +31,13 @@ targets:
     settings:
       base:
         PRODUCT_NAME: VoxelWreck
-        PRODUCT_BUNDLE_IDENTIFIER: com.voxelwreck.stage0
+        # 阶段 1 起固定 bundle id，后续阶段可直接覆盖安装
+        PRODUCT_BUNDLE_IDENTIFIER: com.voxelwreck.game
         INFOPLIST_FILE: Sources/Info.plist
         SWIFT_EMIT_LOC_STRINGS: YES
     dependencies:
       - sdk: Metal.framework
       - sdk: MetalKit.framework
       - sdk: SwiftUI.framework
+      - sdk: GameController.framework
+      - package: VoxelCore

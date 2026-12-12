@@ -26,11 +26,16 @@ jobs:
       - name: 安装 XcodeGen
         run: brew install xcodegen
 
-      # 阶段 0 的硬性门禁：核心包无头测试不过就不出 IPA。
-      # --parallel 让每个用例独立进程，避免串行模式下跑完耗时用例后挂死。
+      # 硬性门禁：核心包无头测试不过就不出 IPA。
+      # --parallel 让每个用例独立进程，避免 Linux 串行模式的挂死问题；
+      # macOS runner 用原生 XCTest，不存在 corelibs-xctest 的调度缺陷。
       - name: 运行 VoxelCore 无头测试
         working-directory: VoxelCore
         run: swift test -c release --parallel
+
+      - name: 输出场景网格统计
+        working-directory: VoxelCore
+        run: swift run -c release voxel-report
 
       - name: 生成 Xcode 工程
         working-directory: App
@@ -86,7 +91,8 @@ jobs:
         with:
           files: App/build/VoxelWreck-unsigned.ipa
           body: |
-            未签名 IPA（阶段 0：流水线验证）。
-            安装步骤见仓库 README 的「安装未签名 IPA」一节。
+            未签名 IPA（阶段 1：体素场景、第一人称移动、基础渲染）。
+            真机操作：左摇杆移动、右侧滑动转视角，右下按钮升降 / 加速 / 重置；
+            支持手柄与键鼠。安装步骤见仓库 README 的「安装未签名 IPA」一节。
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
