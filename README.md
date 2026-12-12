@@ -34,7 +34,8 @@
 - [x] 参数化 8 层测试楼可在 Linux / macOS 确定性生成
 - [x] 贪心合并网格规模 < 朴素面数的 1/20
 - [x] Metal 着色器在 macOS runner 上编译进 `default.metallib`
-- [x] `xcodebuild archive` 未签名归档成功、Release 自动发布
+- [x] `xcodebuild archive` 未签名归档成功、IPA 结构校验通过（arm64 Mach-O、`default.metallib`、iOS 17、`com.voxelwreck.game`）
+- [x] GitHub Release `v0.1.1` 已发布；当日 macOS runner 队列与 artifact 服务多次超时 / 排队取消，资产由已成功的 CI 构建产物直接发布
 - [ ] **真机侧载安装，确认第一人称移动与视角操作手感**（需要你的反馈）
 
 阶段 0 已全部通过（含真机看到旋转体素方块与帧率）。
@@ -73,7 +74,7 @@ cp -R build/VoxelWreck.xcarchive/Products/Applications/VoxelWreck.app build/Payl
 
 ## 安装未签名 IPA
 
-下载地址：<https://github.com/protsmantequila-art/voxel-wreck/releases/latest>
+下载地址：<https://github.com/protsmantequila-art/voxel-wreck/releases/download/v0.1.1/VoxelWreck-unsigned.ipa>（发布页：<https://github.com/protsmantequila-art/voxel-wreck/releases/tag/v0.1.1>）
 
 IPA 是**未签名**的，iPadOS 不允许直接安装，必须先侧载或自签名。以下任选一种：
 
