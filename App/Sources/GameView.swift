@@ -40,7 +40,7 @@ struct GameView: View {
                         }
                         .onEnded { _ in rightDrag = .zero }
                 )
-                .onTapGesture { location in
+                .onTapGesture(count: 1, coordinateSpace: .local) { location in
                     controller.renderer?.applyTool(at: controller.camera.target)
                 }
 

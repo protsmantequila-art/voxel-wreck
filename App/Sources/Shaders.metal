@@ -74,7 +74,7 @@ static int traceVoxels(texture3d<ushort> voxels, float3 ro, float3 rd,
     cell = clamp(cell, float3(0.0), gridSize - 1.0);
     float3 stepv = sign(rd);
     float3 tDelta = abs(inv);
-    float3 tNext = (cell + max(stepv, 0.0) - ro) * inv;
+    float3 tNext = (cell + max(stepv, float3(0.0)) - ro) * inv;
     if (abs(rd.x) < 1e-6) { tNext.x = 1e30; }
     if (abs(rd.y) < 1e-6) { tNext.y = 1e30; }
     if (abs(rd.z) < 1e-6) { tNext.z = 1e30; }

@@ -1,4 +1,6 @@
 import Foundation
+import Combine
+import QuartzCore
 import Metal
 import MetalKit
 import simd
@@ -82,8 +84,9 @@ final class GameController: ObservableObject {
 
     func applyTuning() {
         guard let r = renderer else { return }
-        r.sim.config.omenMin = Float(collapseDelay) * 0.5
-        r.sim.config.omenMax = Float(collapseDelay)
+        // SolverConfig 的 omenMin / omenMax 是 Double（由字面量 1.0 / 3.0 推断）
+        r.sim.config.omenMin = collapseDelay * 0.5
+        r.sim.config.omenMax = collapseDelay
         r.sim.config.maxActiveBodies = Int(maxBodies)
     }
 }
@@ -112,7 +115,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         self.device = device
         self.queue = queue
         self.controller = controller
-        self.sim = Renderer.makeSimulation(spec: spec)
+        // 注意：super.init() 之前不能读取实例属性（self.spec），这里直接用一个新的 spec。
+        self.sim = Renderer.makeSimulation(spec: BuildingSpec())
         super.init()
         buildPipeline()
         buildTexture()

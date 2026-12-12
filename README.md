@@ -21,8 +21,13 @@ cd VoxelCore
 swift build -c release
 ./.build/release/voxel-report                 # 8 层楼 6 个场景，朴素实现 vs 修复后，各模拟 30 秒
 ./.build/release/voxel-report --ablate-nowatchdog   # 逐项消融：每次只关掉一项
-swift test -c release                         # 自动化测试
+swift test -c release --parallel            # 自动化测试（必须加 --parallel，见下方说明）
 ```
+
+> **为什么必须加 `--parallel`**：Swift 6.0.3 的 Linux corelibs-xctest 在串行模式下，跑完一个耗时用例后，
+> 下一个用例会挂死在 `XCTWaiter.wait`（主线程空等，进程内无 worker 线程）。这与本项目代码无关 ——
+> 一个完全无关的最小 XCTest 包（仅一个 15 秒空转用例 + 两个断言）同样复现。
+> `--parallel` 让每个用例在独立进程中运行，已验证可靠，且退出码正确传递（失败=1 / 通过=0）。
 
 ### 实测结果（30 秒模拟 + 收尾）
 
@@ -82,3 +87,5 @@ swift test -c release                         # 自动化测试
 - 刚体求解器是自写的顺序冲量实现，堆叠稳定性一般，靠"传递支撑 + 看门狗 + 寿命兜底"保证收敛。**是否换成 Jolt Physics 尚未评估**（P0 不需要它就能根治悬停，评估留到阶段 2）。
 - 渲染每帧整块重传体素纹理（约 8 MB），阶段 4 做增量上传与 MetalFX。
 - 软阴影 / AO / 反射 / Bloom / 粒子 / 音效 / 人物 / 灾难 / 关卡 / 评星均未实现（阶段 1～5）。
+- **iOS 工程与 CI 工作流从未被编译/执行过**（沙箱是 Linux，无 macOS）。`App/` 下的 Swift 源码只做过语法解析检查（`swiftc -parse`），
+  Metal 着色器无法在 Linux 上验证，`ios-ipa.yml` 从未跑过。首次在 macOS runner 上构建仍可能有需要修的编译错误。
