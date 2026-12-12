@@ -202,7 +202,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
         }
         let region = MTLRegionMake3D(0, 0, 0, Int(g.sx), Int(g.sy), Int(g.sz))
-        tex.replace(region: region, mipmapLevel: 0, withBytes: texData,
+        tex.replace(region: region, mipmapLevel: 0, slice: 0, withBytes: texData,
                     bytesPerRow: Int(g.sx) * 2, bytesPerImage: Int(g.sx) * Int(g.sy) * 2)
     }
 
