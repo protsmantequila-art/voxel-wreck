@@ -54,7 +54,7 @@ struct ContentView: View {
 
                 Divider().background(.white.opacity(0.3))
 
-                HStack(alignment: .firstBaseline, spacing: 6) {
+                HStack(alignment: .bottom, spacing: 6) {
                     Text(String(format: "%.0f", stats.fps))
                         .font(.system(size: 40, weight: .bold, design: .monospaced))
                         .foregroundColor(stats.fps >= 55 ? .green : (stats.fps >= 30 ? .yellow : .red))
