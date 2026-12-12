@@ -23,7 +23,6 @@ targets:
         CFBundleDisplayName: 体素爆破
         UIRequiredDeviceCapabilities:
           - metal
-          - raytracing
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationLandscapeLeft

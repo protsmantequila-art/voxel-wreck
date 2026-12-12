@@ -21,7 +21,6 @@
     <key>UIRequiredDeviceCapabilities</key>
     <array>
         <string>metal</string>
-        <string>raytracing</string>
     </array>
     <key>UIRequiresFullScreen</key>
     <true/>
