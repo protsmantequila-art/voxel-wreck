@@ -77,9 +77,35 @@ swift test -c release --parallel            # 自动化测试（必须加 --para
 
 ## 安装未签名 IPA
 
-1. 从 GitHub Release 下载 `VoxelWreck-unsigned.ipa`。
-2. 用 AltStore / Sideloadly / Apple Configurator 侧载，或自签名后安装。
-3. 首次启动需在「设置 → 通用 → VPN 与设备管理」里信任开发者证书。
+下载地址：<https://github.com/protsmantequila-art/voxel-wreck/releases/latest>
+
+IPA 是**未签名**的，iPadOS 不允许直接安装，必须先侧载或自签名。以下任选一种：
+
+### 方式一：AltStore（推荐，Mac 或 Windows 均可）
+
+1. 在电脑上安装 AltServer：<https://altstore.io>
+2. 用数据线把 iPad Pro 连接到电脑，并在 iPad 上「信任此电脑」。
+3. AltServer 菜单 → Install AltStore → 选你的 iPad，输入**你自己的 Apple ID**（只在本机用于签名，不会上传到本项目）。
+4. AltStore 装到 iPad 后，把下载的 `VoxelWreck-unsigned.ipa` 传到 iPad（隔空投送 / 文件 App / 网盘均可）。
+5. AltStore → My Apps → 左上角「+」→ 选择该 IPA → 等待签名完成并安装。
+6. 首次启动：iPad「设置 → 通用 → VPN 与设备管理」→ 找到你的开发者证书 → 信任。
+
+### 方式二：Sideloadly
+
+1. 下载 <https://sideloadly.io>，连接 iPad。
+2. 拖入 IPA，填入自己的 Apple ID，点 Start。
+3. 安装后同样到「设置 → 通用 → VPN 与设备管理」信任证书。
+
+### 方式三：自签名（有付费开发者账号时）
+
+用 Xcode 或 `codesign` + `xcrun notarytool` 自行签名后通过 Apple Configurator 安装。
+
+### 注意事项
+
+- 免费 Apple ID 签名的应用 **7 天后会过期**，需要用 AltStore 重新签名（AltStore 在同一 Wi-Fi 下可自动续签）。这是 Apple 的限制，与本项目无关。
+- 免费 Apple ID 同时最多签 3 个应用；装满时需先删掉一个。
+- 需要 iPadOS 17 及以上；Metal 着色器按 iPad Pro M5 验证。
+- 侧载工具本身需要你在自己电脑上操作，**本项目不收集也不需要你的 Apple ID 或密码**。
 
 ## 已知问题与未完成
 
@@ -87,5 +113,7 @@ swift test -c release --parallel            # 自动化测试（必须加 --para
 - 刚体求解器是自写的顺序冲量实现，堆叠稳定性一般，靠"传递支撑 + 看门狗 + 寿命兜底"保证收敛。**是否换成 Jolt Physics 尚未评估**（P0 不需要它就能根治悬停，评估留到阶段 2）。
 - 渲染每帧整块重传体素纹理（约 8 MB），阶段 4 做增量上传与 MetalFX。
 - 软阴影 / AO / 反射 / Bloom / 粒子 / 音效 / 人物 / 灾难 / 关卡 / 评星均未实现（阶段 1～5）。
-- **iOS 工程与 CI 工作流从未被编译/执行过**（沙箱是 Linux，无 macOS）。`App/` 下的 Swift 源码只做过语法解析检查（`swiftc -parse`），
-  Metal 着色器无法在 Linux 上验证，`ios-ipa.yml` 从未跑过。首次在 macOS runner 上构建仍可能有需要修的编译错误。
+- **iOS 工程已在 macOS runner 上编译通过**（Swift + Metal 着色器 + 归档 + 打包 IPA 全流程成功），但**尚未在真实 iPad Pro M5 上运行过**。
+  画面效果、帧率、触控手感、崩溃情况都还没有实测数据，需要真机反馈。
+- 物理核心的测试在 Linux 上运行（`swift test -c release --parallel`）。macOS runner 上同样通过。
+  串行模式（不带 `--parallel`）在 Linux 的 Swift 6.0.3 corelibs-xctest 上会挂死，这是工具链问题，与本项目代码无关。
