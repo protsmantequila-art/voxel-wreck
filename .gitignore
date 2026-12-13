@@ -9,3 +9,6 @@ App/DerivedData/
 # 系统文件
 .DS_Store
 *.swp
+
+# 本地交付副本不入库（IPA 由 CI 产物发布）
+*.ipa

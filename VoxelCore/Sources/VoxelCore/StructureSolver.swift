@@ -29,9 +29,15 @@ public struct VoxelCoord: Hashable, Comparable, Sendable {
 
 /// 消融开关，用于定位「坍塌卡半空」的真凶
 public struct SolverConfig: Sendable {
-    public var maxCantilever: Int = 8        // 悬挑长度上限（体素）
+    /// 悬挑长度上限（体素）。默认 8 是阶段 1/2 小塔场景的值，保持不变以维持旧测试语义。
+    /// 城市地图 `Gridhaven` 的楼板 / 屋顶跨度更大，App 必须显式使用
+    /// `Gridhaven.maxCantilever`（16）——实测 16 时初始悬空为 0 且主动破坏仍能坍塌，
+    /// 12 会产生 756 个初始悬空（一进去自己塌），18 以上则炸了也不塌。
+    public var maxCantilever: Int = 8
     public var thinLinkBreaks: Bool = true   // 单体素宽的细连接视为断裂
-    public var loadEnabled: Bool = true      // 超载连锁
+    /// 超载连锁。运行时（App）关闭：坍塌完全由 6 邻接连通性驱动，
+    /// 确定性、可控，且不会因逐列累加把整栋楼判成超载而引发雪崩。
+    public var loadEnabled: Bool = true
     public var groundLevel: Int = 0          // 地基所在层
 
     public init(maxCantilever: Int = 8, thinLinkBreaks: Bool = true,
@@ -86,6 +92,13 @@ public struct SupportResult {
     public var horizontal: [VoxelCoord: Int] = [:]
 
     public func isSupported(_ c: VoxelCoord) -> Bool { dist[c] != nil }
+
+    /// O(分块数) 的悬空计数。`dist` 只收录实体素，因此
+    /// 「实体素总数 − 已支撑数」精确等于悬空数，无需逐格全量扫描。
+    /// HUD / 看门狗每 0.5 秒都要读它，避免 20 万格 × 字典查找的空转。
+    public func unsupportedCount(in world: VoxelWorld) -> Int {
+        max(0, world.solidCount - dist.count)
+    }
 
     /// 实体素中所有无支撑者（稳定顺序）
     public func unsupported(in world: VoxelWorld) -> [VoxelCoord] {

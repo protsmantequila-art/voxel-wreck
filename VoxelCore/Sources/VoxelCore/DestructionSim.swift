@@ -37,6 +37,12 @@ public struct DebugSnapshot {
 ///
 /// 收敛保证：无支撑体素一律转碎块，碎块最终按列压实沉积到地面或被删除，
 /// 因此 drain 之后不可能留下悬空体素 / 悬空碎块 / 卡住的预兆。
+///
+/// 性能约定（阶段 3 修复「巨卡」）：
+///  - 初始场景设计为 100% 稳定，`init` 默认**不做破坏性收敛**（不 spawn、不连锁）；
+///  - 静止时（无碎块 / 无待处理区域）`step` 直接返回，CPU 开销 O(1)；
+///  - 悬空列表与计数只在支撑重算时更新一次，HUD / 看门狗读缓存；
+///  - 动态碎块数量封顶，避免破坏后产生雪崩式开销。
 public final class DestructionSim {
     public private(set) var world: VoxelWorld
     public var solver = StructureSolver()
@@ -45,6 +51,13 @@ public final class DestructionSim {
     public private(set) var time: Double = 0
     public var log: [String] = []
 
+    /// 可见状态版本号：world 体素或碎块位置变化才递增。
+    /// 渲染层据此门控网格重建，静止帧完全跳过。
+    public private(set) var revision: Int = 0
+
+    /// 同时存在的动态碎块上限；超出者直接压实沉积成废墟
+    private let maxDebris = 48
+
     /// 改动区域排队，按预算分批处理，不会被分帧预算饿死
     private var pending: Set<VoxelCoord> = []
     private var needsSolve = false
@@ -52,14 +65,29 @@ public final class DestructionSim {
     private var nextDebrisID = 1
     private var chainGuard = 0
 
-    public init(world: VoxelWorld, config: SolverConfig = SolverConfig()) {
+    /// 缓存：只在 `recomputeSupport()` 里更新一次
+    private var cachedUnsupported: [VoxelCoord] = []
+    private var cachedUnsupportedCount: Int = 0
+
+    /// `settleInitial` 默认 false：地图保证初始稳定，构造时只做一次支撑求解。
+    /// 早期版本在这里强制收敛，导致玩家还没操作整栋楼就变成碎块下落。
+    public init(world: VoxelWorld, config: SolverConfig = SolverConfig(),
+                settleInitial: Bool = false) {
         self.world = world
         self.solver = StructureSolver(config: config)
-        self.support = solver.solve(world)
-        log.append("init: solid=\(world.solidCount) chunks=\(world.chunkCount)")
-        // 初始场景若有悬空部分，先收敛一次
-        needsSolve = true
-        processPending(budget: Int.max)
+        self.support = SupportResult()
+        recomputeSupport()
+        log.append("init: solid=\(world.solidCount) chunks=\(world.chunkCount) unsupported=\(cachedUnsupportedCount)")
+        if settleInitial {
+            needsSolve = true
+            processPending(budget: Int.max)
+        }
+    }
+
+    private func recomputeSupport() {
+        support = solver.solve(world)
+        cachedUnsupported = support.unsupported(in: world)
+        cachedUnsupportedCount = cachedUnsupported.count
     }
 
     // MARK: - 破坏
@@ -102,7 +130,10 @@ public final class DestructionSim {
                 pending.insert(c.offset(dx, dy, dz))
             }
         }
-        if changed { needsSolve = true }
+        if changed {
+            needsSolve = true
+            revision += 1
+        }
     }
 
     /// 按预算处理排队区域；返回本轮是否做了重算
@@ -113,10 +144,11 @@ public final class DestructionSim {
         let batch = pending.sorted().prefix(budget)
         for c in batch { pending.remove(c) }
         needsSolve = false
-        support = solver.solve(world)
+        recomputeSupport()
         spawnUnsupported()
 
         // 超载连锁：移除超载体素 → 再 solve → 再分组，直到稳定
+        // App 运行时 loadEnabled=false，这里会立刻短路，不会引发雪崩。
         chainGuard = 0
         while chainGuard < 16 {
             chainGuard += 1
@@ -124,7 +156,7 @@ public final class DestructionSim {
             if over.isEmpty { break }
             remove(over)
             pending = []
-            support = solver.solve(world)
+            recomputeSupport()
             spawnUnsupported()
             log.append("overload chain #\(chainGuard): \(over.count) voxels")
         }
@@ -133,7 +165,7 @@ public final class DestructionSim {
 
     /// 把无支撑体素按 6 邻接分量转成碎块；小碎块直接删除
     private func spawnUnsupported() {
-        let unsupported = support.unsupported(in: world)
+        let unsupported = cachedUnsupported
         guard !unsupported.isEmpty else { return }
         let groups = solver.components(Set(unsupported))
         for group in groups {
@@ -154,12 +186,24 @@ public final class DestructionSim {
             }
             let seed = abs(minC.x &* 7 &+ minC.y &* 13 &+ minC.z &* 17)
             let omenTime = 1.0 + Double(seed % 20) / 10.0   // 1 ~ 2.9 秒预兆
-            debris.append(Debris(id: nextDebrisID, cells: cells, anchor: minC,
-                                 bornTime: time, isOmen: true,
-                                 omenDeadline: time + omenTime))
+            let d = Debris(id: nextDebrisID, cells: cells, anchor: minC,
+                           bornTime: time, isOmen: true,
+                           omenDeadline: time + omenTime)
             nextDebrisID += 1
+            if debris.count >= maxDebris {
+                // 碎块已达上限：直接压实成废墟，不再产生动态实体
+                settle(d)
+            } else {
+                debris.append(d)
+            }
         }
+        // 这些体素已全部转为碎块 / 删除，缓存必须同步清零：
+        // 否则 HUD 会显示已经不存在的悬空数，看门狗还会对同一批重复 spawn。
+        // 删除后可能新产生的悬空由下一帧 processPending 统一重算。
+        cachedUnsupported = []
+        cachedUnsupportedCount = 0
         needsSolve = true
+        revision += 1
         log.append("spawn \(groups.count) debris groups from \(unsupported.count) unsupported voxels")
     }
 
@@ -168,12 +212,29 @@ public final class DestructionSim {
     public func step(dt: Double) {
         time += dt
 
+        // 静止时零开销：玩家没破坏、没有碎块、没有待处理区域，
+        // 直接返回。早期版本这里仍会全量 solve + 看门狗扫描，造成「巨卡」。
+        guard !debris.isEmpty || !pending.isEmpty || needsSolve else { return }
+
+        // 碎块数量封顶：多余的立刻压实沉积
+        if debris.count > maxDebris {
+            let overflow = Array(debris.suffix(debris.count - maxDebris))
+            for d in overflow { settle(d) }
+            let ids = Set(overflow.map { $0.id })
+            debris.removeAll { ids.contains($0.id) }
+            needsSolve = true
+            revision += 1
+        }
+
+        var visualChanged = false
+
         // 1) 预兆绝对超时：到点强制转动力学，不检查任何取消条件
         for i in debris.indices {
             if debris[i].isOmen && time >= debris[i].omenDeadline {
                 debris[i].isOmen = false
                 debris[i].velocity = 1.0
                 debris[i].stillTime = 0
+                visualChanged = true
             }
         }
 
@@ -198,6 +259,7 @@ public final class DestructionSim {
             } else {
                 debris[i].anchor = target
                 debris[i].stillTime = 0
+                visualChanged = true
             }
         }
         if !settled.isEmpty {
@@ -208,7 +270,7 @@ public final class DestructionSim {
             needsSolve = true
         }
 
-        // 3) 看门狗：每 0.5 秒扫描
+        // 3) 看门狗：每 0.5 秒扫描（静止帧已被上面的 guard 挡掉）
         if time - lastWatchdog >= 0.5 {
             lastWatchdog = time
             runWatchdog()
@@ -216,11 +278,12 @@ public final class DestructionSim {
 
         // 4) 排队区域按预算处理（不会被饿死；预算小则下帧继续）
         processPending(budget: 20_000)
+
+        if visualChanged { revision += 1 }
     }
 
     private func runWatchdog() {
-        let unsupported = support.unsupported(in: world)
-        log.append("watchdog scan t=\(String(format: "%.1f", time)) unsupported=\(unsupported.count) debris=\(debris.count)")
+        log.append("watchdog scan t=\(String(format: "%.1f", time)) unsupported=\(cachedUnsupportedCount) debris=\(debris.count)")
 
         // 无支撑且静止超 1.5 秒的碎块强制唤醒下落
         for i in debris.indices where !debris[i].isOmen {
@@ -236,9 +299,9 @@ public final class DestructionSim {
                 debris[i].stillTime = 0
             }
         }
-        // 世界里残留的无支撑体素团立刻转碎块
-        if !unsupported.isEmpty {
-            log.append("watchdog: \(unsupported.count) unsupported voxels at t=\(String(format: "%.1f", time))")
+        // 世界里残留的无支撑体素团立刻转碎块（读缓存，不再全量遍历）
+        if cachedUnsupportedCount > 0 {
+            log.append("watchdog: \(cachedUnsupportedCount) unsupported voxels at t=\(String(format: "%.1f", time))")
             spawnUnsupported()
         }
     }
@@ -257,6 +320,8 @@ public final class DestructionSim {
             dropped += 1
             pending.insert(VoxelCoord(cell.x, y, cell.z))
         }
+        needsSolve = true
+        revision += 1
         log.append("settle debris #\(d.id): \(dropped) voxels")
     }
 
@@ -284,6 +349,7 @@ public final class DestructionSim {
 
     /// 供渲染层使用的世界快照：静态体素 + 正在下落 / 预兆中的碎块。
     /// 返回的是值拷贝，调用方可以安全地做网格 diff。
+    /// 渲染层只在 `revision` 变化时调用它，静止帧不会触发。
     public func renderWorld() -> VoxelWorld {
         var w = world
         for d in debris {
@@ -302,13 +368,15 @@ public final class DestructionSim {
             debris[i].isOmen = false
             debris[i].velocity = max(debris[i].velocity, 4)
         }
+        revision += 1
     }
 
     // MARK: - 报告 / 调试视图
 
+    /// O(1) 报告：悬空计数读缓存，不再每次全量遍历 20 万格
     public func floatingReport() -> FloatingReport {
         var r = FloatingReport()
-        r.unsupportedVoxels = support.unsupported(in: world).count
+        r.unsupportedVoxels = cachedUnsupportedCount
         r.floatingDebris = debris.count
         r.stuckOmens = debris.filter { $0.isOmen && time > $0.omenDeadline + 0.5 }.count
         return r
@@ -320,7 +388,7 @@ public final class DestructionSim {
         for key in world.sortedChunkKeys {
             marks[key] = .supported
         }
-        for c in support.unsupported(in: world) {
+        for c in cachedUnsupported {
             marks[VoxelWorld.key(c.x, c.y, c.z)] = .floating
         }
         for d in debris {
@@ -336,7 +404,7 @@ public final class DestructionSim {
     public func debugSnapshot() -> DebugSnapshot {
         var s = DebugSnapshot()
         s.chunkMarks = chunkMarks()
-        s.floatingVoxels = floatingReport().unsupportedVoxels
+        s.floatingVoxels = cachedUnsupportedCount
         s.debrisCount = debris.count
         s.log = log
         return s

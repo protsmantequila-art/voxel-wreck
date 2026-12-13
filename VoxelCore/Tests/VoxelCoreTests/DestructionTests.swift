@@ -94,6 +94,9 @@ final class DestructionTests: XCTestCase {
     func testOmenHasAbsoluteTimeout() {
         let sim = DestructionSim(world: makeTower())
         sim.explode(at: VoxelCoord(-5, 2, -5), radius: 4, power: 6000)
+        // 初始场景现在是稳定的，破坏后必须显式重算才生成碎块
+        // （旧版靠 init 强制收敛产生的碎块蒙混过关，那正是「一进去自己塌」的 bug）
+        sim.processPending(budget: Int.max)
         XCTAssertFalse(sim.debris.isEmpty)
         let initialIDs = Set(sim.debris.map { $0.id })
         XCTAssertTrue(sim.debris.allSatisfy { $0.isOmen })
@@ -113,7 +116,9 @@ final class DestructionTests: XCTestCase {
     }
 
     func testDebugSnapshotHasMarksAndLog() {
-        let sim = DestructionSim(world: makeTower())
+        // 用与楼跨度匹配的悬挑上限，让初始场景 100% 稳定（不再靠 init 收敛掩盖）
+        let sim = DestructionSim(world: makeTower(),
+                                 config: SolverConfig(maxCantilever: 16))
         let snap = sim.debugSnapshot()
         XCTAssertFalse(snap.chunkMarks.isEmpty)
         XCTAssertTrue(snap.chunkMarks.values.contains(.supported))

@@ -216,7 +216,7 @@ struct ContentView: View {
                     Text("VOXELWRECK")
                         .font(.system(size: 20, weight: .heavy, design: .monospaced))
                         .foregroundColor(.white)
-                    Text("体素破坏沙盒 · 第一人称")
+                    Text("格栅湾 GRIDHAVEN · 原创网格大都会")
                         .font(.footnote)
                         .foregroundColor(.orange)
                     Divider().background(.white.opacity(0.3))
@@ -247,7 +247,7 @@ struct ContentView: View {
                             .foregroundColor(.orange)
                             .lineLimit(2)
                     }
-                    Text("贪心合并 · 半球光 · 距离雾 · ACES")
+                    Text("贪心合并 · 合批绘制 · 半球光 · 距离雾 · ACES")
                         .font(.caption2).foregroundColor(.white.opacity(0.6))
                 }
                 .padding(12)
@@ -311,7 +311,7 @@ struct ContentView: View {
                 // 底部操作提示
                 VStack {
                     Spacer()
-                    Text("左摇杆移动 · 右侧滑动转视角 · 工具菜单选拆除工具后点「发射」朝准星破坏 · 灾难菜单触发连锁坍塌 · 手柄/键鼠：WASD、Q/空格、Shift")
+                    Text("左摇杆移动 · 右侧滑动转视角 · 「发射」沿准星射线炸中最近体素 · 灾难菜单触发连锁坍塌 · 手柄/键鼠：WASD、Q/空格、Shift")
                         .font(.caption2)
                         .foregroundColor(.white.opacity(0.65))
                         .padding(.bottom, 6)

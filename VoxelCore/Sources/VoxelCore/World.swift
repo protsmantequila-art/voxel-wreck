@@ -50,16 +50,18 @@ public struct VoxelWorld: Sendable {
                      VoxelWorld.localCoord(z))
     }
 
+    /// 原地修改分块。旧写法 `chunks[k] = c` 每次 set 都会因 COW 复制整个
+    /// 分块数组（4 KiB），生成 8 万体素的城市时会白白搬运数百 MB。
+    /// 字典 subscript 的 modify accessor 可以 in-place 改，避免复制。
     public mutating func set(_ x: Int, _ y: Int, _ z: Int, _ material: UInt8) {
         let k = VoxelWorld.key(x, y, z)
-        var c = chunks[k] ?? Chunk(cx: k.x, cy: k.y, cz: k.z)
-        c.set(VoxelWorld.localCoord(x),
-              VoxelWorld.localCoord(y),
-              VoxelWorld.localCoord(z), material)
-        if c.solidCount == 0 {
+        if material == 0 && chunks[k] == nil { return }
+        chunks[k, default: Chunk(cx: k.x, cy: k.y, cz: k.z)]
+            .set(VoxelWorld.localCoord(x),
+                 VoxelWorld.localCoord(y),
+                 VoxelWorld.localCoord(z), material)
+        if let c = chunks[k], c.solidCount == 0 {
             chunks.removeValue(forKey: k)
-        } else {
-            chunks[k] = c
         }
     }
 

@@ -72,12 +72,18 @@ private struct Uniforms {
 }
 
 private struct MeshEntry {
-    let buffer: MTLBuffer
-    let count: Int
+    let vertices: [Float]
+    var count: Int { vertices.count / GreedyMesh.floatsPerVertex }
 }
 
-/// 阶段 1 渲染 + 阶段 2 破坏模拟：逐分块绘制贪心合并网格，
-/// 只对内容变化的分块（及其邻居）重建网格，避免每帧全量生成。
+/// 城市地图渲染 + 破坏模拟。
+///
+/// 阶段 3 性能修复（对应真机「巨卡」）：
+///  - 全部分块网格**合批成一个顶点缓冲**，每帧只有 1 次 drawPrimitives
+///    （旧版 379 次 draw call + 379 个 MTLBuffer）；
+///  - `sim.revision` 门控：静止帧（玩家不破坏、无碎块）完全跳过网格重建、
+///    跳过 renderWorld 值拷贝与 379 个分块的 contentEquals；
+///  - 模拟层静止时 step 直接返回，看门狗 / HUD 读缓存，不再每 0.5 秒全量扫描。
 final class VoxelRenderer: NSObject, MTKViewDelegate {
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
@@ -95,9 +101,22 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
     private var debugEnabled = false
     var selectedTool: GameTool = .hammer
 
+    /// 合批后的单个顶点缓冲；容量复用，避免活动期每帧重新分配显存
+    private var combinedBuffer: MTLBuffer?
+    private var combinedCapacity = 0            // Float 个数
+    private var combinedVertexCount = 0
+    private var lastRevision = 0
+
     private var lastFrame = CFAbsoluteTimeGetCurrent()
     private var lastSample = CFAbsoluteTimeGetCurrent()
     private var sampledFrames = 0
+
+    /// 城市运行时配置：与 Gridhaven 地图配套的悬挑上限，关闭超载连锁
+    private static func makeSim() -> DestructionSim {
+        DestructionSim(world: StageScene.makeCity(),
+                       config: SolverConfig(maxCantilever: Gridhaven.maxCantilever,
+                                            loadEnabled: false))
+    }
 
     init?(device: MTLDevice, stats: FrameStats, input: InputState) {
         guard let queue = device.makeCommandQueue(),
@@ -140,14 +159,15 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
         self.commandQueue = queue
         self.stats = stats
         self.input = input
-        self.sim = DestructionSim(world: StageScene.makeStage1())
+        self.sim = Self.makeSim()
         self.external = ExternalInput(state: input)
         super.init()
 
         rebuildMeshes()
+        lastRevision = sim.revision
     }
 
-    // MARK: - 分块网格增量更新
+    // MARK: - 分块网格增量更新 + 合批
 
     private func tint(for mark: SupportMark?) -> SIMD3<Float> {
         switch mark ?? .supported {
@@ -194,16 +214,44 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
                 }
                 if v.isEmpty {
                     meshes.removeValue(forKey: k)
-                } else if let buffer = device.makeBuffer(bytes: v,
-                                                         length: v.count * MemoryLayout<Float>.size,
-                                                         options: .storageModeShared) {
-                    meshes[k] = MeshEntry(buffer: buffer,
-                                          count: v.count / GreedyMesh.floatsPerVertex)
+                } else {
+                    meshes[k] = MeshEntry(vertices: v)
                 }
             }
             meshOrder = meshes.keys.sorted()
         }
         lastRenderWorld = rw
+        uploadCombined()
+    }
+
+    /// 按稳定顺序把所有分块顶点拼成一个缓冲，一次绘制
+    private func uploadCombined() {
+        let totalFloats = meshes.values.reduce(0) { $0 + $1.vertices.count }
+        var all: [Float] = []
+        all.reserveCapacity(totalFloats)
+        for key in meshOrder {
+            guard let m = meshes[key] else { continue }
+            all.append(contentsOf: m.vertices)
+        }
+        if all.isEmpty {
+            combinedBuffer = nil
+            combinedVertexCount = 0
+            return
+        }
+        let need = all.count * MemoryLayout<Float>.size
+        if combinedBuffer == nil || combinedCapacity < all.count {
+            combinedCapacity = max(all.count + all.count / 3, 4096)
+            combinedBuffer = device.makeBuffer(length: combinedCapacity * MemoryLayout<Float>.size,
+                                               options: .storageModeShared)
+        }
+        if let b = combinedBuffer {
+            all.withUnsafeBytes { src in
+                if let base = src.baseAddress {
+                    b.contents().copyMemory(from: base, byteCount: need)
+                }
+            }
+        }
+        combinedVertexCount = all.count / GreedyMesh.floatsPerVertex
     }
 
     // MARK: - 玩法动作
@@ -213,14 +261,30 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
     }
 
     func fire() {
-        let p = camera.position + camera.forward * 10.0
+        // 沿准星射线找第一个实体素，而不是固定 10 米外放炸药
+        // （城市尺度只有 14 m，固定距离会经常打空或穿墙）
         let s = VoxelWorld.voxelSize
-        let c = VoxelCoord(Int((p.x / s).rounded()),
-                           Int((p.y / s).rounded()),
-                           Int((p.z / s).rounded()))
-        let t = selectedTool
-        sim.explode(at: c, radius: t.radius, power: t.power)
-        notice("\(t.rawValue) → (\(c.x), \(c.y), \(c.z))")
+        let origin = camera.position
+        let dir = camera.forward
+        let stepLen: Float = s * 0.5
+        let maxDist: Float = 30
+        var t: Float = 0
+        var hit: VoxelCoord?
+        while t < maxDist {
+            let p = origin + dir * t
+            let c = VoxelCoord(Int((p.x / s).rounded()),
+                               Int((p.y / s).rounded()),
+                               Int((p.z / s).rounded()))
+            if sim.world.get(c.x, c.y, c.z) != 0 { hit = c; break }
+            t += stepLen
+        }
+        guard let c = hit else {
+            notice("准星前方没有可破坏的体素")
+            return
+        }
+        let tool = selectedTool
+        sim.explode(at: c, radius: tool.radius, power: tool.power)
+        notice("\(tool.rawValue) → (\(c.x), \(c.y), \(c.z))")
     }
 
     func applyDisaster(_ kind: DisasterKind) {
@@ -229,13 +293,17 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
     }
 
     func reset() {
-        sim = DestructionSim(world: StageScene.makeStage1())
+        sim = Self.makeSim()
         camera = .spawn
         meshes.removeAll()
         meshOrder = []
         lastRenderWorld = VoxelWorld()
+        combinedBuffer = nil
+        combinedCapacity = 0
+        combinedVertexCount = 0
         rebuildMeshes()
-        notice("场景已重置")
+        lastRevision = sim.revision
+        notice("格栅湾已重置")
     }
 
     func toggleDebug() {
@@ -243,7 +311,11 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
         meshes.removeAll()
         meshOrder = []
         lastRenderWorld = VoxelWorld()
+        combinedBuffer = nil
+        combinedCapacity = 0
+        combinedVertexCount = 0
         rebuildMeshes()
+        lastRevision = sim.revision
         DispatchQueue.main.async { self.stats.debugMode = self.debugEnabled }
         notice(debugEnabled ? "调试视图：绿=已支撑 黄=预兆 红=悬空 蓝=休眠" : "调试视图已关闭")
     }
@@ -269,7 +341,11 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
         external.tick()
         camera.update(dt: Float(dt), input: input.snapshot())
         sim.step(dt: Double(dt))
-        rebuildMeshes()
+        // 静止帧 revision 不变：跳过 renderWorld 值拷贝、379 块 diff 与网格重建
+        if sim.revision != lastRevision {
+            rebuildMeshes()
+            lastRevision = sim.revision
+        }
 
         let aspect = Float(view.drawableSize.width / max(view.drawableSize.height, 1))
         let proj = CameraMath.perspective(fovy: .pi / 3.0, aspect: aspect,
@@ -285,10 +361,10 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
         encoder.setDepthStencilState(depthState)
         encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.size, index: 1)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.size, index: 1)
-        for key in meshOrder {
-            guard let mesh = meshes[key] else { continue }
-            encoder.setVertexBuffer(mesh.buffer, offset: 0, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.count)
+        if let buf = combinedBuffer, combinedVertexCount > 0 {
+            encoder.setVertexBuffer(buf, offset: 0, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0,
+                                   vertexCount: combinedVertexCount)
         }
         encoder.endEncoding()
         commandBuffer.present(drawable)
@@ -301,18 +377,23 @@ final class VoxelRenderer: NSObject, MTKViewDelegate {
             let ms = sampleDt * 1000.0 / Double(sampledFrames)
             let p = camera.position
             let report = sim.floatingReport()
-            let vertices = meshes.values.reduce(0) { $0 + $1.count }
+            let vertices = combinedVertexCount
+            let draws = combinedVertexCount > 0 ? 1 : 0
+            let chunks = sim.world.chunkCount
+            let voxels = sim.world.solidCount
+            let debris = sim.debris.count
+            let logs = sim.log.count
             DispatchQueue.main.async {
                 self.stats.fps = fps
                 self.stats.averageFrameMs = ms
                 self.stats.position = String(format: "%.1f, %.1f, %.1f", p.x, p.y, p.z)
                 self.stats.vertexCount = vertices
-                self.stats.drawCalls = self.meshOrder.count
-                self.stats.chunkCount = self.sim.world.chunkCount
-                self.stats.voxelCount = self.sim.world.solidCount
+                self.stats.drawCalls = draws
+                self.stats.chunkCount = chunks
+                self.stats.voxelCount = voxels
                 self.stats.floatingVoxels = report.unsupportedVoxels
-                self.stats.debrisCount = self.sim.debris.count
-                self.stats.logCount = self.sim.log.count
+                self.stats.debrisCount = debris
+                self.stats.logCount = logs
                 self.stats.tool = self.selectedTool.rawValue
             }
             sampledFrames = 0

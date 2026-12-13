@@ -88,8 +88,10 @@ struct FirstPersonCamera {
     var yaw: Float
     var pitch: Float
 
-    static let spawn = FirstPersonCamera(position: SIMD3<Float>(0, 1.9, -22),
-                                        yaw: 0, pitch: 0.05)
+    /// 出生点放在「格栅湾」中央长绿廊南缘的街道上，朝北正对一排错落高楼。
+    /// 阶段 1 的 (0, 1.9, -22) 在城区（±7.2 m）之外 13 米，一进去看到的是空地。
+    static let spawn = FirstPersonCamera(position: SIMD3<Float>(0, 2.0, -2.8),
+                                        yaw: 0, pitch: 0.10)
 
     // 方向约定统一来自 VoxelCore，避免 Metal 侧与输入侧各写一套导致左右反转
     var forward: SIMD3<Float> { FirstPersonCore.forward(yaw: yaw, pitch: pitch) }
